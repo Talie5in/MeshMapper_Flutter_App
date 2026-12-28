@@ -11,3 +11,6 @@ const bool personalClientBuild = bool.fromEnvironment('PERSONAL_CLIENT');
 const String buildFlavorMarker = personalClientBuild
     ? 'MM-BUILD-FLAVOR:personal'
     : 'MM-BUILD-FLAVOR:official';
+
+/// Android Auto projection and its phone-side controls are opt-in.
+const bool aaClientBuild = bool.fromEnvironment('AA_CLIENT');

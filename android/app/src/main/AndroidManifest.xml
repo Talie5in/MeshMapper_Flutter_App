@@ -44,10 +44,8 @@
          which is removed below. Nothing starts at boot. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
 
-    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
-    <uses-permission android:name="androidx.car.app.MAP_TEMPLATES" />
     <application
-        android:label="MeshMapper AA"
+        android:label="${meshLabel}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:fullBackupContent="@xml/backup_rules"
@@ -120,15 +118,6 @@
         <receiver
             android:name="id.flutter.flutter_background_service.BootReceiver"
             tools:node="remove" />
-        <meta-data android:name="com.google.android.gms.car.application"
-            android:resource="@xml/automotive_app_desc" />
-        <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="7" />
-        <service android:name=".WardriveCarService" android:exported="true">
-            <intent-filter>
-                <action android:name="androidx.car.app.CarAppService" />
-                <category android:name="androidx.car.app.category.${meshCarCategory}" />
-            </intent-filter>
-        </service>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

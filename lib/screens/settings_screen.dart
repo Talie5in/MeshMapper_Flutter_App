@@ -7,6 +7,7 @@ import '../providers/app_state_provider.dart';
 import '../services/server_config.dart';
 import '../utils/constants.dart';
 import 'settings/about_settings_page.dart';
+import '../utils/build_flavor.dart';
 import 'route_planner.dart';
 import 'settings/account_settings_page.dart';
 import 'settings/api_endpoints_settings_page.dart';
@@ -62,7 +63,7 @@ class SettingsScreen extends StatelessWidget {
         children: [
           if (isAutoMode) const AutoPingLockBanner(),
           SettingsSectionCard(children: [
-            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+            if (aaClientBuild && !kIsWeb && defaultTargetPlatform == TargetPlatform.android)
               _FolderTile(
                 icon: Icons.route_outlined,
                 title: 'Plan a wardrive',

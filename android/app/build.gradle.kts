@@ -1,3 +1,4 @@
+import java.util.Base64
 import java.util.Properties
 import java.io.FileInputStream
 
@@ -21,7 +22,30 @@ val signingStorePassword = System.getenv("SIGNING_STORE_PASSWORD") ?: keystorePr
 val signingKeyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: keystoreProperties["keyAlias"] as String?
 val signingKeyPassword = System.getenv("SIGNING_KEY_PASSWORD") ?: keystoreProperties["keyPassword"] as String?
 
+// Read the same Flutter defines as Dart without introducing product flavors.
+val flutterDefines = providers.gradleProperty("dart-defines").orNull.orEmpty()
+    .split(',').filter { it.isNotEmpty() }
+    .map { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }
+    .associate { it.substringBefore('=') to it.substringAfter('=') }
+val aaClient = flutterDefines["AA_CLIENT"] == "true"
+val standalone = flutterDefines["AA_STANDALONE"] == "true"
+require(!standalone || aaClient) { "AA_STANDALONE requires AA_CLIENT=true" }
+val dashboard = aaClient && providers.gradleProperty("meshDashboard").orNull == "true"
+
+androidComponents.onVariants { variant ->
+    if (aaClient) {
+        variant.sources.manifests.addStaticManifestFile("src/aa/AndroidManifest.xml")
+        if (dashboard && variant.buildType == "debug") {
+            variant.sources.manifests.addStaticManifestFile("src/aa/dashboard.xml")
+        }
+    }
+}
+
 android {
+    sourceSets.getByName("main") {
+        java.srcDir(if (aaClient) "src/aa/java" else "src/phone/java")
+        if (aaClient) res.srcDir("src/aa/res")
+    }
     namespace = "net.meshmapper.app"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
@@ -39,7 +63,8 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "net.meshmapper.aa"
+        applicationId = if (standalone) "net.meshmapper.aa" else "net.meshmapper.app"
+        manifestPlaceholders["meshLabel"] = if (standalone) "MeshMapper AA" else "MeshMapper"
         manifestPlaceholders["meshCarCategory"] = "POI"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
@@ -59,12 +84,7 @@ android {
     }
 
     buildTypes {
-        debug {
-            // Local Android Auto dashboard experiment only.
-            if (providers.gradleProperty("meshDashboard").orNull == "true") {
-                manifestPlaceholders["meshCarCategory"] = "NAVIGATION"
-            }
-        }
+        if (dashboard) getByName("debug").manifestPlaceholders["meshCarCategory"] = "NAVIGATION"
         release {
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -77,8 +97,10 @@ flutter {
 }
 
 dependencies {
-    implementation("androidx.car.app:app:1.7.0")
-    implementation("androidx.car.app:app-projected:1.7.0")
+    if (aaClient) {
+        implementation("androidx.car.app:app:1.7.0")
+        implementation("androidx.car.app:app-projected:1.7.0")
+    }
     implementation("com.google.crypto.tink:tink-android:1.9.0")
     implementation("com.google.code.gson:gson:2.12.0")
     testImplementation("junit:junit:4.12")

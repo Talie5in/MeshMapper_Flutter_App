@@ -1,7 +1,7 @@
 # MeshMapper AA
 
 This experimental Android Auto POI app requires Car App API 7 or later.
-The APK uses net.meshmapper.aa and can coexist with net.meshmapper.app.
+The standalone APK uses net.meshmapper.aa and can coexist with net.meshmapper.app.
 It has its own data, permissions and sign-in. Choose MeshMapper AA for login
 callbacks if Android offers both apps. Disconnect the original app from the
 radio before connecting AA. Server approval of local builds is unverified.
@@ -55,6 +55,18 @@ requires trusted distribution for Car App Library apps.
 
 ## Build
 
+All three Flutter defines default to false. Use a full rebuild after changing them.
+
+| Define | Effect when true |
+| --- | --- |
+| `AA_CLIENT` | Includes the Android Auto service, permissions, libraries, map controls and route planner. |
+| `AA_STANDALONE` | Uses `net.meshmapper.aa` and the MeshMapper AA label. Requires `AA_CLIENT=true`. |
+| `PERSONAL_CLIENT` | Enables upstream personal client access and the Android coverage workaround independently of projection. |
+
+For integrated projection use `flutter build apk --debug --dart-define=AA_CLIENT=true`.
+This keeps the original MeshMapper package ID. Use the standalone build below
+for side-by-side testing on a phone with MeshMapper installed.
+
 Use Flutter 3.47.5, JDK 21, Android SDK 36 and NDK 28.2.13676358.
 For this checkout run `source ../.mesh-build/env.sh` in Bash first.
 
@@ -62,7 +74,7 @@ For this checkout run `source ../.mesh-build/env.sh` in Bash first.
 flutter pub get
 dart run build_runner build --delete-conflicting-outputs
 flutter test test/services/car_map_test.dart test/services/wardrive_route_test.dart
-flutter build apk --debug --dart-define=PERSONAL_CLIENT=true
+flutter build apk --debug --dart-define=PERSONAL_CLIENT=true --dart-define=AA_CLIENT=true --dart-define=AA_STANDALONE=true
 ```
 
 ## Map layout
@@ -75,7 +87,7 @@ The non-debug POI layout retains a one-row session status panel.
 ## Desktop Head Unit dashboard experiment
 
 For the local split-screen test build use
-`ORG_GRADLE_PROJECT_meshDashboard=true flutter build apk --debug --dart-define=PERSONAL_CLIENT=true`.
+`ORG_GRADLE_PROJECT_meshDashboard=true flutter build apk --debug --dart-define=PERSONAL_CLIENT=true --dart-define=AA_CLIENT=true --dart-define=AA_STANDALONE=true`.
 Only debug builds honour this switch. Omit it to return to the POI category.
 Install in place with the same signing key. Open MeshMapper AA in Android Auto
 and tap the dashboard icon. The host controls which media and notification cards

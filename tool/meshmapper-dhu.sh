@@ -12,7 +12,13 @@ if ! "$adb" get-state >/dev/null; then
   exit 1
 fi
 if [[ ${1:-} == --install ]]; then
-  "$adb" install -r "$root/build/app/outputs/flutter-apk/app-debug.apk"
+  apk="$root/build/app/outputs/flutter-apk/app-debug.apk"
+  aapt=$(find "$sdk/build-tools" -name aapt -type f | sort -V | tail -1)
+  if [[ -z "$aapt" ]] || ! "$aapt" dump badging "$apk" | grep -F "package: name='net.meshmapper.aa'" >/dev/null; then
+    echo "Build with AA_CLIENT=true and AA_STANDALONE=true before using --install." >&2
+    exit 1
+  fi
+  "$adb" install -r --user 0 "$apk"
   shift
 fi
 "$adb" forward tcp:5277 tcp:5277

@@ -354,14 +354,14 @@ class _ThemedAppState extends State<_ThemedApp> {
   @override
   void initState() {
     super.initState();
-    if (!kIsWeb && Platform.isAndroid) {
+    if (aaClientBuild && !kIsWeb && Platform.isAndroid) {
       bindCarMap(() => context.read<AppStateProvider>());
     }
   }
 
   @override
   void dispose() {
-    if (!kIsWeb && Platform.isAndroid) unbindCarMap();
+    if (aaClientBuild && !kIsWeb && Platform.isAndroid) unbindCarMap();
     super.dispose();
   }
 
