@@ -7,6 +7,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Surface;
 import androidx.car.app.*;
+import androidx.car.app.hardware.CarHardwareManager;
+import androidx.car.app.hardware.common.CarUnit;
+import androidx.car.app.hardware.common.OnCarDataAvailableListener;
+import androidx.car.app.hardware.info.CarInfo;
+import androidx.car.app.hardware.info.Speed;
 import androidx.car.app.model.*;
 import androidx.car.app.navigation.NavigationManager;
 import androidx.car.app.navigation.NavigationManagerCallback;
@@ -86,26 +91,22 @@ public final class WardriveCarService extends CarAppService {
         private boolean fallback, guiding;
         private String lastWarning;
         private NavigationManager navigation;
-        private RoadLimits roads;
-        private boolean triedRoads;
-        private int speedLimit(Map<?, ?> frame) {
-            if (!triedRoads) {
-                triedRoads = true;
-                try (android.content.res.AssetFileDescriptor asset =
-                         getCarContext().getAssets().openFd("limits.mmroads");
-                    java.io.FileInputStream stream =
-                        new java.io.FileInputStream(asset.getFileDescriptor())) {
-                    roads = new RoadLimits(
-                        stream.getChannel().map(java.nio.channels.FileChannel.MapMode.READ_ONLY,
-                            asset.getStartOffset(), asset.getLength()));
-                } catch (java.io.IOException | RuntimeException e) {
-                    android.util.Log.i("WardriveCar", "Speed limits unavailable", e);
-                }
+        private CarInfo carInfo;
+        private Boolean carMiles;
+        private final OnCarDataAvailableListener<Speed> speedUnits = value -> {
+            Integer u = value.getSpeedDisplayUnit().getValue();
+            if (u != null && (u == CarUnit.MILES_PER_HOUR || u == CarUnit.KILOMETERS_PER_HOUR))
+                carMiles = u == CarUnit.MILES_PER_HOUR;
+        };
+
+        private void listenForUnits() {
+            carMiles = null;
+            try {
+                carInfo = getCarContext().getCarService(CarHardwareManager.class).getCarInfo();
+                carInfo.addSpeedListener(handler::post, speedUnits);
+            } catch (RuntimeException unavailable) {
+                carInfo = null;
             }
-            if (roads == null || !frame.containsKey("accuracy"))
-                return 0;
-            return roads.match(
-                (double) frame.get("lat"), (double) frame.get("lon"), (double) frame.get("accuracy"));
         }
 
         private boolean dashboard() {
@@ -129,6 +130,7 @@ public final class WardriveCarService extends CarAppService {
         @Override
         public void onStart(LifecycleOwner owner) {
             started = true;
+            listenForUnits();
             if (dashboard()) {
                 navigation = getCarContext().getCarService(NavigationManager.class);
                 navigation.setNavigationManagerCallback(new NavigationManagerCallback() {
@@ -151,6 +153,13 @@ public final class WardriveCarService extends CarAppService {
                     navigation.navigationEnded();
                 guiding = false;
                 navigation.clearNavigationManagerCallback();
+            }
+            if (carInfo != null) {
+                try {
+                    carInfo.removeSpeedListener(speedUnits);
+                } catch (RuntimeException unavailable) {
+                }
+                carInfo = null;
             }
             started = false;
             request++;
@@ -220,7 +229,14 @@ public final class WardriveCarService extends CarAppService {
             double speed = ((Number) next.get("speed")).doubleValue();
             zoom = Math.max(7, Math.min(17, automaticZoom(speed) + zoomBias));
             Map<Object, Object> display = new LinkedHashMap<>(next);
-            display.put("limit", speedLimit(next));
+            boolean miles = SpeedUnits.miles(
+                (String) next.get("speedUnit"), carMiles, java.util.Locale.getDefault());
+            display.put("miles", miles);
+            display.put(
+                "reading", next.containsKey("kmh") ? SpeedUnits.fromKmh(speed * 3.6, miles) : -1);
+            display.put("limit",
+                next.containsKey("limitKmh") ? SpeedUnits.fromKmh((double) next.get("limitKmh"), miles)
+                                             : 0);
             next = display;
             boolean changed = !next.equals(data);
             data = next;
@@ -655,9 +671,9 @@ public final class WardriveCarService extends CarAppService {
         }
 
         private void drawSpeed(Canvas canvas, Map<?, ?> frame) {
-            int kmh = frame.get("kmh") instanceof Number ? ((Number) frame.get("kmh")).intValue() : -1;
-            int limit = ((Number) frame.get("limit")).intValue();
-            boolean over = RoadLimits.over(kmh, limit);
+            int reading = (int) frame.get("reading");
+            int limit = (int) frame.get("limit");
+            boolean over = limit > 0 && reading > limit;
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             p.setTextAlign(Paint.Align.CENTER);
             p.setTypeface(Typeface.DEFAULT_BOLD);
@@ -672,10 +688,10 @@ public final class WardriveCarService extends CarAppService {
             p.setColor(over ? 0xffc01729 : 0xff142338);
             canvas.drawCircle(0, 0, 30, p);
             p.setColor(Color.WHITE);
-            p.setTextSize(kmh >= 100 ? 24 : 29);
-            canvas.drawText(kmh < 0 ? "–" : Integer.toString(kmh), 0, 5, p);
+            p.setTextSize(reading >= 100 ? 24 : 29);
+            canvas.drawText(reading < 0 ? "–" : Integer.toString(reading), 0, 5, p);
             p.setTextSize(11);
-            canvas.drawText("km/h", 0, 19, p);
+            canvas.drawText(Boolean.TRUE.equals(frame.get("miles")) ? "mph" : "km/h", 0, 19, p);
             if (limit > 0) {
                 p.setColor(0xffc01729);
                 canvas.drawCircle(0, -61, 24, p);

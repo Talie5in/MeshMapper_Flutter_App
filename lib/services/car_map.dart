@@ -9,6 +9,8 @@ import 'external_commands/external_command_models.dart';
 import 'wardrive_route.dart';
 import 'map_coverage.dart';
 import 'server_config.dart';
+import 'live_speed_limits.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/coverage_tile_palette.dart';
 import '../utils/mvt_cells.dart';
 
@@ -20,6 +22,7 @@ void unbindCarMap() => _channel.setMethodCallHandler(null);
 // credentials or history selections to the car.
 void bindCarMap(AppStateProvider Function() read) {
   final grid = _CarCoverage();
+  final limits = LiveSpeedLimits();
   _channel.setMethodCallHandler((call) async {
     if (call.method == 'endGuidance') {
       projectedRoute = null;
@@ -33,6 +36,18 @@ void bindCarMap(AppStateProvider Function() read) {
     final state = read();
     final frame = carSnapshot(state);
     if (frame != null && frame.containsKey('lat')) {
+      final settings = await SharedPreferences.getInstance();
+      frame['speedUnit'] = settings.getString(speedUnitKey) ?? 'system';
+      if (settings.getBool(liveSpeedKey) != true || state.offlineMode) {
+        limits.clear();
+      } else if (frame.containsKey('accuracy')) {
+        final limit = limits.read(
+            frame['lat'] as double,
+            frame['lon'] as double,
+            frame['accuracy'] as double,
+            DateTime.now());
+        if (limit != null) frame['limitKmh'] = limit;
+      }
       if (personalClientBuild) {
         frame['grid'] = grid.snapshot(state, call.arguments as List);
       } else {

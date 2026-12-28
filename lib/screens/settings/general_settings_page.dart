@@ -7,6 +7,9 @@ import 'package:provider/provider.dart';
 import '../../providers/app_state_provider.dart';
 import '../../widgets/background_location_setup.dart';
 import 'settings_section_card.dart';
+import '../../utils/build_flavor.dart';
+import '../../services/live_speed_limits.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Settings folder: General.
 class GeneralSettingsPage extends StatelessWidget {
@@ -52,6 +55,10 @@ class GeneralSettingsPage extends StatelessWidget {
             ),
           ]),
 
+          if (aaClientBuild &&
+              !kIsWeb &&
+              defaultTargetPlatform == TargetPlatform.android)
+            const _CarSpeedSettings(),
           SettingsSectionCard(title: 'Sounds', children: [
             SwitchListTile(
               secondary: Icon(
@@ -242,4 +249,48 @@ class _BackgroundModeToggleState extends State<_BackgroundModeToggle>
             },
     );
   }
+}
+
+class _CarSpeedSettings extends StatefulWidget {
+  const _CarSpeedSettings();
+  @override
+  State<_CarSpeedSettings> createState() => _CarSpeedSettingsState();
+}
+
+class _CarSpeedSettingsState extends State<_CarSpeedSettings> {
+  final settings = SharedPreferences.getInstance();
+  @override
+  Widget build(BuildContext context) => FutureBuilder<SharedPreferences>(
+      future: settings,
+      builder: (context, snapshot) {
+        final prefs = snapshot.data;
+        if (prefs == null) return const SizedBox.shrink();
+        return SettingsSectionCard(title: 'Android Auto', children: [
+          ListTile(
+              title: const Text('Speed units'),
+              subtitle: const Text(
+                  'System uses the car when available, then the phone region.'),
+              trailing: DropdownButton<String>(
+                  value: prefs.getString(speedUnitKey) ?? 'system',
+                  items: const [
+                    DropdownMenuItem(value: 'system', child: Text('System')),
+                    DropdownMenuItem(value: 'metric', child: Text('km/h')),
+                    DropdownMenuItem(value: 'imperial', child: Text('mph')),
+                  ],
+                  onChanged: (v) async {
+                    if (v == null) return;
+                    await prefs.setString(speedUnitKey, v);
+                    if (mounted) setState(() {});
+                  })),
+          SwitchListTile(
+              title: const Text('Live speed limits'),
+              subtitle: const Text(
+                  'Send the approximate map area to the OpenStreetMap Overpass service while the car map is open. Silent visual warning only. Disabled during offline recording. Follow posted signs.'),
+              value: prefs.getBool(liveSpeedKey) ?? false,
+              onChanged: (v) async {
+                await prefs.setBool(liveSpeedKey, v);
+                if (mounted) setState(() {});
+              }),
+        ]);
+      });
 }

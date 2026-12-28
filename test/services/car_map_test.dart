@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:io';
 import 'package:mesh_mapper/services/map_coverage.dart';
 import 'package:mesh_mapper/utils/build_flavor.dart';
@@ -121,6 +122,7 @@ void main() {
         () async {
       final messenger =
           TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+      SharedPreferences.setMockInitialValues({});
       final drive = _GridDrive();
       bindCarMap(() => drive);
       addTearDown(unbindCarMap);
