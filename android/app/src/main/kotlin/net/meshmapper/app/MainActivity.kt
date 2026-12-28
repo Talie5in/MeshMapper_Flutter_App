@@ -9,6 +9,14 @@ import org.maplibre.android.offline.OfflineRegionStatus
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    private var carReader: WardriveCarService.Reader? = null
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        if (WardriveCarService.reader === carReader) WardriveCarService.reader = null
+        carReader = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
     private var usbService: MeshMapperUsbService? = null
     private var networkService: MeshMapperNetworkService? = null
     private var altitudeService: MeshMapperAltitudeService? = null
@@ -16,6 +24,33 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "meshmapper/places")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "resolve") {
+                    result.notImplemented()
+                } else {
+                    val query = call.arguments as String
+                    val context = applicationContext
+                    Thread {
+                        val match = runCatching {
+                            @Suppress("DEPRECATION")
+                            val address = android.location.Geocoder(context)
+                                .getFromLocationName(query, 1)?.firstOrNull()
+                            address?.let { listOf(it.latitude, it.longitude, it.getAddressLine(0)) }
+                        }.getOrNull()
+                        runOnUiThread { result.success(match) }
+                    }.start()
+                }
+            }
+        val car = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "meshmapper/car")
+        carReader = WardriveCarService.Reader { action, args, reply ->
+            car.invokeMethod(action, args, object : MethodChannel.Result {
+                override fun success(result: Any?) = reply.accept(result)
+                override fun error(code: String, message: String?, details: Any?) = reply.accept(null)
+                override fun notImplemented() = reply.accept(null)
+            })
+        }
+        WardriveCarService.reader = carReader
         InstallationChannel.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
 
         usbService = MeshMapperUsbService(this)

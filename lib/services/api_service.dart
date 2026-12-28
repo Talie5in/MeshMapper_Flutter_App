@@ -2809,6 +2809,7 @@ class ApiService {
     required int y,
     required int gsize,
     required int days,
+    bool allObservations = false,
   }) async {
     const z = 13;
     final filter = _radioFilterParams();
@@ -2818,13 +2819,13 @@ class ApiService {
       'y': '$y',
       'gsize': '$gsize',
       'cf': '$kCoverageTileFormat',
-      'f_days': '$days',
-      'f_types': 'green,cyan',
+      if (!allObservations) 'f_days': '$days',
+      if (!allObservations) 'f_types': 'green,cyan',
       ...filter,
     });
     final sw = Stopwatch()..start();
     debugLog(
-        '[COVERAGE] GET /vector_tile.php?z=$z&x=$x&y=$y&gsize=$gsize&cf=$kCoverageTileFormat&f_days=$days&f_types=green,cyan${_radioFilterSuffix()} (zone ${zone.toLowerCase()})');
+        '[COVERAGE] GET /vector_tile.php?z=$z&x=$x&y=$y&gsize=$gsize&cf=$kCoverageTileFormat allObservations=$allObservations${_radioFilterSuffix()} (zone ${zone.toLowerCase()})');
     try {
       final response = await _send(
         'GET /vector_tile.php?z=$z&x=$x&y=$y (recent coverage)',

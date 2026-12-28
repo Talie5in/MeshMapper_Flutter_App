@@ -39,7 +39,8 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "net.meshmapper.app"
+        applicationId = "net.meshmapper.aa"
+        manifestPlaceholders["meshCarCategory"] = "POI"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion  // MapLibre GL requires 23+
@@ -58,6 +59,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Local Android Auto dashboard experiment only.
+            if (providers.gradleProperty("meshDashboard").orNull == "true") {
+                manifestPlaceholders["meshCarCategory"] = "NAVIGATION"
+            }
+        }
         release {
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -70,6 +77,8 @@ flutter {
 }
 
 dependencies {
+    implementation("androidx.car.app:app:1.7.0")
+    implementation("androidx.car.app:app-projected:1.7.0")
     implementation("com.google.crypto.tink:tink-android:1.9.0")
     implementation("com.google.code.gson:gson:2.12.0")
     testImplementation("junit:junit:4.12")

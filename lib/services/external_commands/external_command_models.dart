@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 enum ExternalCommandSource {
   watch,
+  androidAuto,
   siri;
 
   static ExternalCommandSource? fromWire(String value) {

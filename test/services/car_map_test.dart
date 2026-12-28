@@ -1,0 +1,161 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:mesh_mapper/models/ping_data.dart';
+import 'package:mesh_mapper/models/log_entry.dart';
+import 'package:mesh_mapper/models/repeater.dart';
+import 'package:mesh_mapper/providers/app_state_provider.dart';
+import 'package:mesh_mapper/services/car_map.dart';
+import 'package:mesh_mapper/services/external_commands/external_command_models.dart';
+
+class _Drive implements AppStateProvider {
+  @override
+  String? get wardriveId => wardriveStartedAt == null ? null : 'test';
+  @override
+  String get carMode => 'idle';
+  @override
+  DateTime? wardriveStartedAt = DateTime.utc(2026);
+  @override
+  bool isConnected = true;
+  @override
+  bool hasGpsLock = true;
+  @override
+  Position? currentPosition = Position(
+    latitude: -34.9,
+    longitude: 138.6,
+    timestamp: DateTime.utc(2026),
+    accuracy: 5,
+    altitude: 0,
+    altitudeAccuracy: 0,
+    heading: 0,
+    headingAccuracy: 0,
+    speed: 0,
+    speedAccuracy: 0,
+  );
+  @override
+  List<TxPing> txPings = [
+    for (final year in [2025, 2026])
+      TxPing(
+        latitude: -34.9,
+        longitude: 138.6,
+        power: 1,
+        timestamp: DateTime.utc(year),
+        deviceId: 'private',
+      ),
+  ];
+  @override
+  List<RxPing> rxPings = [];
+  @override
+  List<DiscLogEntry> discLogEntries = [];
+  @override
+  List<TraceLogEntry> traceLogEntries = [];
+  @override
+  List<Repeater> repeaters = [
+    for (final status in [0, 1, 3])
+      Repeater(
+        id: 'ab',
+        hexId: 'private',
+        name: 'Hill',
+        lat: -35,
+        lon: 138.61,
+        lastHeard: 1,
+        enabled: status,
+      ),
+  ];
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Controls extends _Drive {
+  final calls = <ExternalSessionCommand>[];
+  @override
+  ExternalCommandAdmission admitExternalSessionCommand(
+          ExternalSessionCommand command) =>
+      const ExternalCommandAdmission(
+          disposition: ExternalCommandDisposition.admitted);
+
+  @override
+  Future<ExternalCommandCompletion> executeExternalSessionCommand(
+      ExternalSessionCommand command,
+      ExternalCommandAdmission admission) async {
+    calls.add(command);
+    return const ExternalCommandCompletion(
+        success: true, disposition: ExternalCommandDisposition.admitted);
+  }
+
+  @override
+  String get carMode => 'hybrid';
+}
+
+void main() {
+  test('car buttons use the phone command path and bind stop to its session',
+      () async {
+    final state = _Controls();
+    for (final (action, mode) in [
+      ('ping', ''),
+      ('start', 'hybrid'),
+      ('start', 'passive'),
+      ('stop', 'hybrid')
+    ]) {
+      await carControl(state, {
+        'operation': action,
+        'mode': mode,
+        'session': 'test',
+        'issued': DateTime.now().millisecondsSinceEpoch
+      });
+    }
+    expect(state.calls.map((c) => c.kind), [
+      ExternalSessionCommandKind.manualPing,
+      ExternalSessionCommandKind.startSession,
+      ExternalSessionCommandKind.startSession,
+      ExternalSessionCommandKind.stopSession
+    ]);
+    expect(
+        state.calls.map((c) => c.mode), [null, 'hybrid', 'passive', 'hybrid']);
+    expect(state.calls.last.sessionId, 'test');
+  });
+  test('stale stop cannot affect the next session', () async {
+    expect(
+        await carControl(_Drive(), {
+          'issued': 1,
+          'session': 'old',
+          'operation': 'stop',
+          'mode': 'hybrid'
+        }),
+        'Session changed');
+  });
+  test('only current drive observations and active repeater locations', () {
+    final drive = _Drive();
+    final data = carSnapshot(drive)!;
+    expect(data['samples'], [
+      [-34.9, 138.6, 1],
+    ]);
+    expect(data['repeaters'], [
+      [-35.0, 138.61, 'Hill'],
+    ]);
+    expect(data.toString(), isNot(contains('private')));
+    drive.wardriveStartedAt = null;
+    expect(carSnapshot(drive)!['samples'], isEmpty);
+  });
+
+  test('late echoes survive the Android channel codec without radio IDs', () {
+    final drive = _Drive();
+    drive.txPings.last.heardRepeaters.add(
+      const HeardRepeater(repeaterId: 'secret'),
+    );
+    const codec = StandardMessageCodec();
+    final wire =
+        codec.decodeMessage(codec.encodeMessage(carSnapshot(drive))) as Map;
+    expect(wire['samples'], [
+      [-34.9, 138.6, 2],
+    ]);
+    expect(wire.toString(), isNot(contains('secret')));
+  });
+
+  test('no stale location while disconnected or waiting for GPS', () {
+    final drive = _Drive()..hasGpsLock = false;
+    expect(carSnapshot(drive), {'waiting': true});
+    drive.isConnected = false;
+    expect(carSnapshot(drive), isNull);
+  });
+}

@@ -623,6 +623,13 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// When the current session began, so read-only surfaces can say "this
   /// session" and mean it rather than "whatever is in the recent history".
   DateTime? _liveActivitySessionStartedAt;
+  Future<Uint8List?> routeTile(String host, int x, int y) =>
+      _apiService.fetchRecentCoverageTile(zone: host, x: x, y: y,
+          gsize: 300, days: 0, allObservations: true);
+
+  String? get wardriveId => _liveActivitySessionId;
+  String get carMode => _autoPingEnabled ? _autoMode.name : 'idle';
+  DateTime? get wardriveStartedAt => _liveActivitySessionStartedAt;
   DateTime? _liveActivityCycleStartedAt;
   DateTime? _pendingLiveActivityCycleStart;
   SessionOperation? _liveActivityOperation;

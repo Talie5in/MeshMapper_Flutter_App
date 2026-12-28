@@ -1,0 +1,173 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../providers/app_state_provider.dart';
+import '../services/wardrive_route.dart';
+
+class RoutePlanner extends StatefulWidget {
+  const RoutePlanner({super.key});
+  @override
+  State<RoutePlanner> createState() => _RoutePlannerState();
+}
+
+class _RoutePlannerState extends State<RoutePlanner> {
+  String origin = '', destination = '', summary = '';
+  bool preferGaps = true, busy = false;
+  RoutePlan? plan;
+  RoadRoute? selected = projectedRoute;
+  static bool via = false, fromGps = false;
+
+  Future<(Fix, String)> resolve(String text) async {
+    final parts = text.split(',');
+    final lat = double.tryParse(parts.first);
+    final lon = parts.length == 2 ? double.tryParse(parts.last) : null;
+    if (lat != null && lon != null && lat.abs() <= 90 && lon.abs() <= 180) {
+      return ((lat: lat, lon: lon), text);
+    }
+    final match = await const MethodChannel('meshmapper/places')
+        .invokeListMethod<Object?>('resolve', text)
+        .timeout(const Duration(seconds: 12));
+    if (match == null) {
+      throw const FormatException('Place not found. Try latitude, longitude.');
+    }
+    return (
+      (lat: match[0] as double, lon: match[1] as double),
+      match[2] as String? ?? text
+    );
+  }
+
+  void reset() {
+    plan = null;
+    selected = projectedRoute = null;
+    summary = '';
+  }
+
+  Future<void> calculate() async {
+    final state = context.read<AppStateProvider>();
+    setState(() {
+      reset();
+      busy = true;
+    });
+    try {
+      final gps = state.currentPosition;
+      if (origin.isEmpty && (!state.hasGpsLock || gps == null)) {
+        throw const FormatException('Enter a starting point or wait for GPS.');
+      }
+      final a = origin.isEmpty
+          ? ((lat: gps!.latitude, lon: gps.longitude), 'Current location')
+          : await resolve(origin);
+      final b = await resolve(destination);
+      if (!mounted) return;
+      final routes = await roadRoutes(a.$1, b.$1);
+      if (!mounted) return;
+      final host = state.coverageHostCode;
+      final result = preferGaps
+          ? await chooseRoute(
+                  routes,
+                  host == null || state.offlineMode
+                      ? null
+                      : (x, y) => state.routeTile(host, x, y))
+              .timeout(const Duration(seconds: 35),
+                  onTimeout: () => RoutePlan(routes.first, routes.first,
+                      'Coverage timed out. Using direct route.'))
+          : RoutePlan(routes.first, routes.first, 'Direct route');
+      if (!mounted) return;
+      via = result.chosen != result.direct;
+      fromGps = origin.isEmpty;
+      plan = result;
+      selected = projectedRoute = result.chosen;
+      summary = '${a.$2} → ${b.$2}\n${result.reason}';
+    } on FormatException catch (e) {
+      summary = e.message;
+    } catch (_) {
+      summary = 'Route unavailable. Check your connection and try again.';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> openMaps(Uri url) async {
+    try {
+      if (await launchUrl(url, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {}
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open Google Maps.')));
+    }
+  }
+
+  String stats(RoadRoute route) =>
+      '${(route.metres / 1000).toStringAsFixed(1)} km · ${(route.seconds / 60).ceil()} min';
+
+  @override
+  Widget build(BuildContext context) {
+    final route = selected;
+    return Scaffold(
+        appBar: AppBar(title: const Text('Plan a wardrive')),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          const Text(
+              'Plan while parked. Enter a place with its suburb or latitude, longitude.'),
+          TextField(
+              enabled: !busy,
+              decoration: const InputDecoration(
+                  labelText: 'From', hintText: 'Current location'),
+              onChanged: (v) => setState(() {
+                    origin = v.trim();
+                    reset();
+                  })),
+          TextField(
+              enabled: !busy,
+              decoration: const InputDecoration(labelText: 'Destination'),
+              onChanged: (v) => setState(() {
+                    destination = v.trim();
+                    reset();
+                  })),
+          SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Prefer unchecked cells'),
+              subtitle: const Text(
+                  'Up to 10% or 5 km extra, whichever is less. At most 10 extra minutes and 1.5 km from the direct route.'),
+              value: preferGaps,
+              onChanged: busy
+                  ? null
+                  : (v) => setState(() {
+                        preferGaps = v;
+                        reset();
+                      })),
+          const Text(
+              'Preview uses Android place search and sends endpoints to the public OSRM demo. Coverage checks use MeshMapper’s current region. Online even in offline recording mode.'),
+          FilledButton(
+              onPressed: busy || destination.isEmpty ? null : calculate,
+              child: Text(busy ? 'Checking routes…' : 'Preview on head unit')),
+          if (summary.isNotEmpty) Text(summary),
+          if (route != null) ...[
+            if (plan != null && plan!.direct != plan!.chosen)
+              Text('Direct · ${stats(plan!.direct)}'),
+            Text('Preview · ${stats(route)}',
+                style: Theme.of(context).textTheme.titleMedium),
+            const Text(
+                'Google Maps recalculates directions and may change the route. Check distance and stops before starting.'),
+            OutlinedButton(
+                onPressed: () =>
+                    openMaps(route.mapsUrl(via: via, fromGps: fromGps)),
+                child: const Text('Review directions in Google Maps')),
+            TextButton(
+                onPressed: () => setState(reset),
+                child: const Text('Clear preview')),
+          ],
+          if (destination.isNotEmpty && !busy)
+            TextButton(
+                onPressed: () =>
+                    openMaps(Uri.https('www.google.com', '/maps/dir/', {
+                      'api': '1',
+                      'travelmode': 'driving',
+                      'destination': destination,
+                      if (origin.isNotEmpty) 'origin': origin
+                    })),
+                child: const Text('Direct directions in Google Maps')),
+          const Text('Routing © OpenStreetMap contributors · OSRM'),
+        ]));
+  }
+}

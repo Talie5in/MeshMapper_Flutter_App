@@ -1,0 +1,412 @@
+package net.meshmapper.app;
+
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.graphics.*;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Surface;
+
+import androidx.car.app.*;
+import androidx.car.app.model.*;
+import androidx.car.app.navigation.model.NavigationTemplate;
+import androidx.car.app.navigation.model.MapController;
+import androidx.car.app.navigation.model.MapWithContentTemplate;
+import androidx.car.app.validation.HostValidator;
+import androidx.core.graphics.drawable.IconCompat;
+import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.LifecycleOwner;
+
+import org.maplibre.android.MapLibre;
+import org.maplibre.android.camera.CameraPosition;
+import org.maplibre.android.geometry.LatLng;
+import org.maplibre.android.snapshotter.MapSnapshot;
+import org.maplibre.android.snapshotter.MapSnapshotter;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+public final class WardriveCarService extends CarAppService {
+    public interface Reply { void accept(Object value); }
+    public interface Reader { void call(String method, Object args, Reply reply); }
+    // Owned by the phone engine. No second Flutter engine or radio connection.
+    public static Reader reader;
+
+    @Override public HostValidator createHostValidator() {
+        return new HostValidator.Builder(this)
+                .addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample).build();
+    }
+
+    @Override public Session onCreateSession() {
+        return new Session() {
+            private DriveScreen screen;
+            @Override public Screen onCreateScreen(Intent intent) {
+                MapLibre.getInstance(getApplicationContext());
+                screen = new DriveScreen(getCarContext());
+                return screen;
+            }
+            @Override public void onCarConfigurationChanged(Configuration config) {
+                if (screen != null) screen.resetMap();
+            }
+        };
+    }
+
+    private static final class DriveScreen extends Screen implements SurfaceCallback,
+            DefaultLifecycleObserver {
+        private final Handler handler = new Handler(Looper.getMainLooper());
+        // The host reports an unobscured rectangle inside the full drawing surface.
+        // Use it to position the camera, never to crop the map.
+        private final Rect area = new Rect();
+        private final Rect visible = new Rect();
+        private Surface surface;
+        private float scale;
+        private int zoom = 13;
+        private int generation;
+        private int loggedGeneration;
+        private int request;
+        private boolean started;
+        private Map<?, ?> data;
+        private MapSnapshotter renderer;
+        private boolean busy;
+        private String status = "Connect your radio on the phone only when parked.";
+
+        DriveScreen(CarContext context) {
+            super(context);
+            getLifecycle().addObserver(this);
+        }
+
+        @Override public void onStart(LifecycleOwner owner) {
+            started = true;
+            getCarContext().getCarService(AppManager.class).setSurfaceCallback(this);
+            poll();
+        }
+
+        @Override public void onStop(LifecycleOwner owner) {
+            started = false;
+            request++;
+            handler.removeCallbacksAndMessages(null);
+            getCarContext().getCarService(AppManager.class).setSurfaceCallback(null);
+            data = null;
+            release();
+        }
+
+        private void poll() {
+            if (!started) return;
+            int id = ++request;
+            Reader source = reader;
+            handler.postDelayed(() -> {
+                if (request == id) {
+                    request++;
+                    update(null);
+                    poll();
+                }
+            }, 5000);
+            Reply reply = value -> {
+                if (id != request || !started) return;
+                request++;
+                update(source == reader && value instanceof Map ? (Map<?, ?>) value : null);
+                handler.postDelayed(this::poll, 2000);
+            };
+            if (source == null) reply.accept(null);
+            else source.call("snapshot", null, reply);
+        }
+
+        private void update(Map<?, ?> next) {
+            String message = next == null ? "Connect your radio on the phone only when parked."
+                    : next.containsKey("waiting") ? "Waiting for GPS" : null;
+            if (!java.util.Objects.equals(status, message)) {
+                status = message;
+                invalidate();
+            }
+            if (message != null) {
+                if (data != null) {
+                    data = null;
+                    resetMap();
+                }
+                return;
+            }
+            boolean newDrive = data == null || !next.get("session").equals(data.get("session"));
+            if (newDrive || !next.get("mode").equals(data.get("mode"))) invalidate();
+            boolean changed = !next.equals(data);
+            data = next;
+            if (newDrive) resetMap();
+            else if (changed || renderer == null) render();
+        }
+
+        // The projection host can retain old resource IDs across APK updates.
+        // Render the vector in this process so the host gets the current glyph.
+        private CarIcon actionIcon(int resource) {
+            android.graphics.drawable.Drawable glyph = getCarContext().getDrawable(resource);
+            Bitmap bitmap = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888);
+            glyph.setBounds(0, 0, bitmap.getWidth(), bitmap.getHeight());
+            glyph.draw(new Canvas(bitmap));
+            return new CarIcon.Builder(IconCompat.createWithBitmap(bitmap)).build();
+        }
+
+        private Action zoomButton(int drawable, int delta) {
+            return new Action.Builder().setIcon(actionIcon(drawable))
+                    .setOnClickListener(() -> {
+                        zoom = Math.max(7, Math.min(17, zoom + delta));
+                        resetMap();
+                    }).build();
+        }
+
+        private boolean pending;
+
+        private Action command(int drawable, String operation, String mode) {
+            Reader source = reader;
+            Object session = data.get("session");
+            return new Action.Builder().setIcon(actionIcon(drawable)).setOnClickListener(() -> {
+                if (!started || pending || source == null || source != reader || data == null) return;
+                pending = true;
+                Map<String, Object> args = new LinkedHashMap<>();
+                args.put("operation", operation);
+                args.put("mode", mode);
+                args.put("session", session);
+                args.put("issued", System.currentTimeMillis());
+                source.call("control", args, result -> {
+                    pending = false;
+                    if (!started) return;
+                    String text = result instanceof String ? (String) result : "Phone unavailable";
+                    CarToast.makeText(getCarContext(), text, CarToast.LENGTH_SHORT).show();
+                });
+            }).build();
+        }
+
+        private Action modeButton(String mode, int drawable) {
+            boolean active = mode.equals(data.get("mode"));
+            return command(active ? R.drawable.car_stop : drawable, active ? "stop" : "start", mode);
+        }
+
+        @Override public Template onGetTemplate() {
+            if (status != null || data == null) return new MessageTemplate.Builder(status != null ? status : "Waiting for phone")
+                    .setHeaderAction(Action.APP_ICON).build();
+            ActionStrip buttons = new ActionStrip.Builder()
+                    .addAction(zoomButton(R.drawable.car_zoom_in, 1))
+                    .addAction(zoomButton(R.drawable.car_zoom_out, -1)).build();
+            ActionStrip actions = new ActionStrip.Builder()
+                    .addAction(command(R.drawable.car_ping, "ping", ""))
+                    .addAction(modeButton("hybrid", R.drawable.car_hybrid))
+                    .addAction(modeButton("passive", R.drawable.car_discovery)).build();
+            // Local DHU experiment only. POI builds require a content panel.
+            if ((getCarContext().getApplicationInfo().flags
+                    & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                return new NavigationTemplate.Builder()
+                        .setActionStrip(actions).setMapActionStrip(buttons).build();
+            }
+            String mode = (String) data.get("mode");
+            Pane statusPane = new Pane.Builder()
+                    .addRow(new Row.Builder().setTitle("Wardrive · " +
+                            ("passive".equals(mode) ? "Discovery" : mode)).build()).build();
+            return new MapWithContentTemplate.Builder()
+                    .setActionStrip(actions)
+                    .setContentTemplate(new PaneTemplate.Builder(statusPane).build())
+                    .setMapController(new MapController.Builder().setMapActionStrip(buttons).build())
+                    .build();
+        }
+
+        @Override public void onSurfaceAvailable(SurfaceContainer container) {
+            release();
+            if (!started) {
+                if (container.getSurface() != null) container.getSurface().release();
+                return;
+            }
+            surface = container.getSurface();
+            scale = Math.max(1f, container.getDpi() / 160f);
+            area.set(0, 0, container.getWidth(), container.getHeight());
+            visible.set(area);
+            resetMap();
+        }
+
+        @Override public void onVisibleAreaChanged(Rect rect) {
+            Rect safe = new Rect(rect);
+            if (safe.intersect(area) && !safe.equals(visible)) {
+                visible.set(safe);
+                resetMap();
+            }
+        }
+
+        @Override public void onSurfaceDestroyed(SurfaceContainer container) {
+            release();
+        }
+
+        private void release() {
+            if (surface != null) surface.release();
+            surface = null;
+            resetMap();
+        }
+
+        private void resetMap() {
+            generation++;
+            loggedGeneration = 0;
+            if (renderer != null) renderer.cancel();
+            renderer = null;
+            busy = false;
+            if (surface != null) {
+                paint(null, null);
+                render();
+            }
+        }
+
+        private void render() {
+            if (surface == null || data == null || area.isEmpty() || busy) return;
+            Map<?, ?> frame = data;
+            // Android Auto overlays the media tile on the full map surface.
+            // Ignore small insets from transient zoom buttons, and follow large
+            // side panels on either side without changing the map scale.
+            double longitude = (double) frame.get("lon");
+            float dx = area.exactCenterX() - visible.exactCenterX();
+            if (Math.abs(dx) > area.width() * 0.10f) {
+                double worldPixels = 512.0 * (1 << zoom);
+                longitude += dx * 360.0 / worldPixels;
+                longitude = (longitude + 540.0) % 360.0 - 180.0;
+            }
+            CameraPosition camera = new CameraPosition.Builder()
+                    .target(new LatLng((double) frame.get("lat"), longitude))
+                    .zoom(zoom).build();
+            if (renderer == null) {
+                String style = getCarContext().isDarkMode() ? "dark" : "bright";
+                renderer = new MapSnapshotter(getCarContext(),
+                        new MapSnapshotter.Options(area.width(), area.height())
+                                .withStyle("https://tiles.openfreemap.org/styles/" + style)
+                                .withCameraPosition(camera).withAttribution(true));
+            } else renderer.setCameraPosition(camera);
+            busy = true;
+            int token = ++generation;
+            handler.postDelayed(() -> failed(token), 12000);
+            renderer.start(snapshot -> {
+                if (token != generation) return;
+                generation++;
+                busy = false;
+                paint(snapshot, frame);
+                if (frame != data) handler.post(this::render);
+            }, error -> failed(token));
+        }
+
+        private void failed(int token) {
+            if (generation != token) return;
+            generation++;
+            renderer.cancel();
+            renderer = null;
+            busy = false;
+            paint(null, null);
+        }
+
+        private void paint(MapSnapshot map, Map<?, ?> frame) {
+            if (surface == null || !surface.isValid()) return;
+            try {
+                Canvas canvas = surface.lockCanvas(null);
+                try {
+                    canvas.drawColor(0xff172332);
+                    if (map != null) {
+                        if (loggedGeneration == 0) {
+                            loggedGeneration = generation;
+                            android.util.Log.d("WardriveCar", "Surface " + area + " visible " + visible
+                                    + " canvas " + canvas.getWidth() + "x" + canvas.getHeight()
+                                    + " map " + map.getBitmap().getWidth() + "x" + map.getBitmap().getHeight());
+                        }
+                        canvas.drawBitmap(map.getBitmap(), null, area, null);
+                        canvas.clipRect(area);
+                        canvas.translate(area.left, area.top);
+                        drawMarkers(canvas, map, frame);
+                    } else if (data != null) {
+                        Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+                        text.setColor(Color.WHITE);
+                        text.setTextAlign(Paint.Align.CENTER);
+                        text.setTextSize(16 * scale);
+                        canvas.drawText("Map pending", visible.centerX(), visible.centerY(), text);
+                    }
+                } finally {
+                    surface.unlockCanvasAndPost(canvas);
+                }
+            } catch (Surface.OutOfResourcesException | IllegalArgumentException | IllegalStateException e) {
+                // Host may revoke the surface while a snapshot is completing.
+                android.util.Log.w("WardriveCar", "Surface unavailable", e);
+            }
+        }
+
+        private PointF project(MapSnapshot map, List<?> row) {
+            PointF p = map.pixelForLatLng(new LatLng((double) row.get(0), (double) row.get(1)));
+            p.x *= (float) area.width() / map.getBitmap().getWidth();
+            p.y *= (float) area.height() / map.getBitmap().getHeight();
+            return p.x >= 0 && p.y >= 0 && p.x < area.width() && p.y < area.height() ? p : null;
+        }
+
+        private static final class Group {
+            final PointF point;
+            final String name;
+            int count = 1;
+            Group(PointF point, String name) { this.point = point; this.name = name; }
+        }
+
+        private void drawMarkers(Canvas canvas, MapSnapshot map, Map<?, ?> frame) {
+            Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+            ink.setTextSize(14 * scale);
+            ink.setTextAlign(Paint.Align.CENTER);
+            Path route = new Path();
+            boolean first = true;
+            for (Object item : (List<?>) frame.get("route")) {
+                List<?> pair = (List<?>) item;
+                PointF point = map.pixelForLatLng(new LatLng((double) pair.get(0), (double) pair.get(1)));
+                float x = point.x * area.width() / map.getBitmap().getWidth();
+                float y = point.y * area.height() / map.getBitmap().getHeight();
+                if (first) { route.moveTo(x, y); first = false; }
+                else route.lineTo(x, y);
+            }
+            ink.setStyle(Paint.Style.STROKE);
+            ink.setStrokeWidth(5 * scale);
+            ink.setColor(0xff864ce2);
+            canvas.drawPath(route, ink);
+            ink.setStyle(Paint.Style.FILL);
+            int[] colors = {0xff368cff, 0xff87929b, 0xff00c579};
+            for (Object item : (List<?>) frame.get("samples")) {
+                List<?> row = (List<?>) item;
+                PointF p = project(map, row);
+                if (p == null) continue;
+                ink.setColor(colors[(int) row.get(2)]);
+                canvas.drawCircle(p.x, p.y, 4 * scale, ink);
+            }
+            Map<Long, Group> cells = new LinkedHashMap<>();
+            float size = (zoom < 11 ? 72 : 36) * scale;
+            for (Object item : (List<?>) frame.get("repeaters")) {
+                List<?> row = (List<?>) item;
+                PointF p = project(map, row);
+                if (p == null) continue;
+                long key = ((long) (p.x / size) << 32) | (long) (p.y / size);
+                Group group = cells.get(key);
+                if (group == null) cells.put(key, new Group(p, (String) row.get(2)));
+                else group.count++;
+            }
+            for (Group group : cells.values()) {
+                float x = group.point.x, y = group.point.y;
+                float radius = (group.count > 1 ? 15 : 8) * scale;
+                ink.setColor(0xff182232);
+                canvas.drawCircle(x, y, radius + 2 * scale, ink);
+                ink.setColor(0xffffbd43);
+                canvas.drawCircle(x, y, radius, ink);
+                if (group.count > 1) {
+                    ink.setColor(Color.BLACK);
+                    canvas.drawText(group.count > 99 ? "99+" : "" + group.count, x, y + 5 * scale, ink);
+                } else if (zoom >= 13) {
+                    String label = android.text.TextUtils.ellipsize(group.name,
+                            new android.text.TextPaint(ink), 128 * scale,
+                            android.text.TextUtils.TruncateAt.END).toString();
+                    ink.setColor(0xff182232);
+                    float half = ink.measureText(label) / 2 + 5 * scale;
+                    canvas.drawRoundRect(x-half, y-34*scale, x+half, y-12*scale, 4, 4, ink);
+                    ink.setColor(Color.WHITE);
+                    canvas.drawText(label, x, y - 18 * scale, ink);
+                }
+            }
+            // Project the GPS fix with the same transform as the route and samples.
+            PointF fix = project(map, java.util.Arrays.asList(frame.get("lat"), frame.get("lon")));
+            if (fix == null) return;
+            float x = fix.x, y = fix.y;
+            ink.setColor(Color.WHITE);
+            canvas.drawCircle(x, y, 12 * scale, ink);
+            ink.setColor(0xff134ee6);
+            canvas.drawCircle(x, y, 9 * scale, ink);
+        }
+    }
+}

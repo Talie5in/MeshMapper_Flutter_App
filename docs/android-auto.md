@@ -1,0 +1,83 @@
+# MeshMapper AA
+
+This experimental Android Auto POI app requires Car App API 7 or later.
+The APK uses net.meshmapper.aa and can coexist with net.meshmapper.app.
+It has its own data, permissions and sign-in. Choose MeshMapper AA for login
+callbacks if Android offers both apps. Disconnect the original app from the
+radio before connecting AA. Server approval of local builds is unverified.
+
+## Parked test
+
+1. Enable USB debugging on the phone and authorize the computer. In Android
+   Auto developer settings start the head unit server. See Google's
+   [Desktop Head Unit instructions](https://developer.android.com/training/cars/testing/dhu).
+2. On this workstation run `./tool/meshmapper-dhu.sh --install` from the project
+   root. Omit the flag to launch the DHU without installing. Use one phone.
+3. Open MeshMapper AA on the phone, grant permissions and connect the radio.
+   Open MeshMapper AA on the DHU. Check day/night, zoom and GPS loss.
+4. The phone retains its map, zoom, session and controls. The head unit polls
+   every two seconds while visible. Its action strip uses the phone's admission
+   and cooldown checks. From left to right, the antenna sends a ping, opposing
+   arrows start Hybrid and radar starts Discovery. A running mode uses a stop
+   square in its usual position. All three actions can transmit.
+   Discovery is the upstream name for the old passive mode. Test a stop from
+   both screens, a new drive, screen lock and a head unit reconnect.
+5. Amber markers group nearby repeaters. Names appear at zoom 13. Blue samples
+   are RX, green is a reply and grey includes pending or unanswered pings.
+   A white-edged blue dot marks the GPS fix. Online map tiles come from
+   OpenFreeMap. The car view requires the phone engine and a GPS lock.
+
+## Routes
+
+In Settings → Plan a wardrive, enter addresses or coordinates while parked.
+Leave From blank for GPS. Preview sends places to Android geocoding and
+endpoints to the public OSRM demo, even when recording offline. Direct
+directions opens Google Maps without using OSRM. Do not use sensitive locations
+with public demo services. The preview is the purple line on the car map.
+
+The planner compares alternatives returned by OSRM with its first route.
+Each alternative must stay within 10% and 5 km extra distance, 10 minutes
+extra time and a sampled 1.5 km corridor. It scores unique 300 m cells with
+no recorded observations on the current regional coverage layer. This is an
+estimate and may be inaccurate near zone boundaries. Missing or coarse tiles,
+ties, more than 24 tiles, routes over 100 km and offline recording fall back
+to the direct route. The public server may return only one route.
+
+Google Maps handles directions. Alternative previews pass up to three intermediate
+stops. Google can recalculate, change the route or ignore stops. Review the
+actual route and distance before starting. MeshMapper AA does not provide
+turn-by-turn guidance, voice commands or automatic rerouting.
+
+Google requires [driving relevance for POI apps](https://developer.android.com/docs/quality-guidelines/car-app-quality).
+Eligibility and the action layout on hardware are unverified.
+[Physical vehicle testing](https://developer.android.com/training/cars/testing)
+requires trusted distribution for Car App Library apps.
+
+## Build
+
+Use Flutter 3.47.5, JDK 21, Android SDK 36 and NDK 28.2.13676358.
+For this checkout run `source ../.mesh-build/env.sh` in Bash first.
+
+```sh
+flutter pub get
+dart run build_runner build --delete-conflicting-outputs
+flutter test test/services/car_map_test.dart test/services/wardrive_route_test.dart
+flutter build apk --debug --dart-define=PERSONAL_CLIENT=true
+```
+
+## Map layout
+
+The local debug build uses NavigationTemplate to preview a centred map without
+a legend or side panel on the DHU. This is a layout experiment only. It does
+not implement turn-by-turn navigation or establish navigation eligibility.
+The non-debug POI layout retains a one-row session status panel.
+
+## Desktop Head Unit dashboard experiment
+
+For the local split-screen test build use
+`ORG_GRADLE_PROJECT_meshDashboard=true flutter build apk --debug --dart-define=PERSONAL_CLIENT=true`.
+Only debug builds honour this switch. Omit it to return to the POI category.
+Install in place with the same signing key. Open MeshMapper AA in Android Auto
+and tap the dashboard icon. The host controls which media and notification cards
+appear. Open Waze again to make it the most recently used navigation app.
+The experiment does not implement route guidance or handle voice destinations.

@@ -18,6 +18,7 @@ import 'services/bluetooth/bluetooth_service.dart';
 import 'services/bluetooth/mobile_bluetooth.dart';
 import 'services/bluetooth/web_bluetooth.dart';
 import 'services/background_service.dart';
+import 'services/car_map.dart';
 import 'services/app_intents/app_intent_bridge_service.dart';
 import 'services/debug_file_logger.dart';
 import 'services/offline_map_service.dart';
@@ -349,6 +350,20 @@ class _ThemedApp extends StatefulWidget {
 
 class _ThemedAppState extends State<_ThemedApp> {
   final _navigator = GlobalKey<NavigatorState>();
+
+  @override
+  void initState() {
+    super.initState();
+    if (!kIsWeb && Platform.isAndroid) {
+      bindCarMap(() => context.read<AppStateProvider>());
+    }
+  }
+
+  @override
+  void dispose() {
+    if (!kIsWeb && Platform.isAndroid) unbindCarMap();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {

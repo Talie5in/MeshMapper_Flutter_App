@@ -7,6 +7,7 @@ import '../providers/app_state_provider.dart';
 import '../services/server_config.dart';
 import '../utils/constants.dart';
 import 'settings/about_settings_page.dart';
+import 'route_planner.dart';
 import 'settings/account_settings_page.dart';
 import 'settings/api_endpoints_settings_page.dart';
 import 'settings/close_app_tile.dart';
@@ -61,6 +62,13 @@ class SettingsScreen extends StatelessWidget {
         children: [
           if (isAutoMode) const AutoPingLockBanner(),
           SettingsSectionCard(children: [
+            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+              _FolderTile(
+                icon: Icons.route_outlined,
+                title: 'Plan a wardrive',
+                subtitle: 'Direct or nearby routes with unchecked cells',
+                builder: (_) => const RoutePlanner(),
+              ),
             _FolderTile(
               icon: Icons.tune,
               title: 'General',
