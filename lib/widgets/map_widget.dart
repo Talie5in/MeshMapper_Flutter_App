@@ -20,6 +20,7 @@ import '../models/ping_data.dart';
 import '../models/repeater.dart';
 import '../providers/app_state_provider.dart';
 import '../services/gps_service.dart';
+import '../services/map_coverage.dart';
 import '../services/repeater_admin/repeater_admin_models.dart';
 import '../services/server_config.dart';
 import '../utils/async_callback_boundary.dart';
@@ -1267,6 +1268,7 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _coverageTimer?.cancel();
     final controller = _mapController;
     // Invalidate the field before any async restore helper can resume. Those
     // helpers dereference the field after awaits, so they fail closed here;
@@ -3837,7 +3839,52 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
   /// then clears it. Subsequent GPS ticks fall through to the camera's
   /// current zoom (line ~1005), so the user can pinch-zoom freely while
   /// auto-follow is on without each tick snapping the zoom back.
+  Timer? _coverageTimer;
+  Object? _lastCoverageView;
+
+  // On Android use the app's regional API client for coverage, sharing
+  // decoded cells with the car. The base map remains native MapLibre.
+  void _loadAndroidCoverage() {
+    if (!mounted || kIsWeb || !Platform.isAndroid) return;
+    final source = _activeCoverageSourceId;
+    final map = _mapController;
+    final camera = map?.cameraPosition;
+    if (source == null || map == null || camera == null) return;
+    final app = context.read<AppStateProvider>();
+    final scope = app.coverageOverlayContext;
+    if (scope == null || !_showMeshMapperOverlay || !app.preferences.mapTilesEnabled) return;
+    final size = MediaQuery.sizeOf(context);
+    final side = math.sqrt(size.width * size.width + size.height * size.height);
+    final tiles = coverageTiles(camera.target.latitude, camera.target.longitude,
+        camera.zoom, side, side);
+    final view = (source, scope, Object.hashAll(tiles));
+    if (view == _lastCoverageView) return;
+    _lastCoverageView = view;
+    _coverageTimer?.cancel();
+    _coverageTimer = Timer(const Duration(milliseconds: 180), () async {
+      bool current() => mounted && source == _activeCoverageSourceId &&
+          _lastCoverageView == view && app.coverageOverlayContext == scope;
+      if (!current()) return;
+      var success = false;
+      try {
+        final cells = await app.mapCoverage.load(scope, tiles);
+        if (!current()) return;
+        await map.setGeoJsonSource(source, coverageGeoJson(cells,scope.gridSize));
+        debugLog('[MAP] Community coverage: ${cells.length} cells');
+        success = true;
+      } catch (e) {
+        debugWarn('[MAP] Community coverage unavailable: $e');
+      }
+      if (!current()) return;
+      _coverageTimer = Timer(Duration(seconds: success ? 300 : 45), () {
+        _lastCoverageView = null;
+        _loadAndroidCoverage();
+      });
+    });
+  }
+
   void _onCameraIdle() {
+    _loadAndroidCoverage();
     if (_mapController == null) return;
     _rememberCameraZoom();
     // Left the opening world view (the first zoom-in, or the user zoomed in):
@@ -3968,10 +4015,15 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
       // minzoom 2: the server answers z2 and up, zoomed-out tiles as blocks
       // of 300 m cells (each carrying `k`). The fill paints from `st` alone,
       // so a block colours exactly like a cell.
-      await _mapController!.addSource(
-        sourceId,
-        VectorSourceProperties(tiles: [url], minzoom: 2, maxzoom: 14),
-      );
+      final useAppClient = !kIsWeb && Platform.isAndroid;
+      if (useAppClient) {
+        await _mapController!.addGeoJsonSource(sourceId, _emptyFeatureCollection());
+      } else {
+        await _mapController!.addSource(
+          sourceId,
+          VectorSourceProperties(tiles: [url], minzoom: 2, maxzoom: 14),
+        );
+      }
       await _mapController!.addFillLayer(
         sourceId,
         layerId,
@@ -3982,7 +4034,7 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
               CoverageTilePalette.borderColorExpression(prefs.colorVisionType),
           fillOpacity: opacity,
         ),
-        sourceLayer: 'coverage',
+        sourceLayer: useAppClient ? null : 'coverage',
         belowLayerId: belowLayer,
       );
       _activeCoverageSourceId = sourceId;
@@ -4010,6 +4062,7 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
       _lastAppliedRadioKey = appState.radioFilterKey;
       _lastAppliedRecentDays = recentDays;
       appState.reportVectorOverlayActive(true);
+      _loadAndroidCoverage();
       debugLog(
           '[MAP] Coverage overlay added as $layerId (grid $gridSize, below ${belowLayer ?? "top"}, opacity ${opacity.toStringAsFixed(2)})');
     } catch (e) {
@@ -4225,6 +4278,8 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
       _coverageGate.run(_removeCoverageOverlayLocked);
 
   Future<void> _removeCoverageOverlayLocked() async {
+    _coverageTimer?.cancel();
+    _lastCoverageView = null;
     final layerId = _activeCoverageLayerId;
     final sourceId = _activeCoverageSourceId;
     _activeCoverageLayerId = null;

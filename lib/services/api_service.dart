@@ -2810,8 +2810,8 @@ class ApiService {
     required int gsize,
     required int days,
     bool allObservations = false,
+    int z = 13,
   }) async {
-    const z = 13;
     final filter = _radioFilterParams();
     final url = Uri.https(ServerConfig.regionHost(zone), '/vector_tile.php', {
       'z': '$z',
@@ -2819,7 +2819,7 @@ class ApiService {
       'y': '$y',
       'gsize': '$gsize',
       'cf': '$kCoverageTileFormat',
-      if (!allObservations) 'f_days': '$days',
+      if (!allObservations || days > 0) 'f_days': '$days',
       if (!allObservations) 'f_types': 'green,cyan',
       ...filter,
     });

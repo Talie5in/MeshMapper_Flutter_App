@@ -47,6 +47,7 @@ import '../utils/connection_messages.dart';
 import '../utils/store_links.dart';
 import '../services/api_service.dart';
 import '../services/coverage_tile_refresh.dart';
+import '../services/map_coverage.dart';
 import 'repeater_list_state.dart';
 import '../services/audio_service.dart';
 import '../services/background_location_policy.dart';
@@ -2401,6 +2402,18 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
 
   /// MapWidget handshake: whether the coverage overlay is currently on the
   /// map. Gates the post-wardrive fresh-tile flow — no overlay, no fetches.
+  bool get vectorOverlayActive => _vectorOverlayActive;
+
+  late final mapCoverage = MapCoverage((scope, tile) {
+    if (scope != coverageOverlayContext || !_preferences.mapTilesEnabled) {
+      return Future<Uint8List?>.value();
+    }
+    return _apiService.fetchRecentCoverageTile(
+      zone: scope.host, z: tile.z, x: tile.x, y: tile.y,
+      gsize: scope.gridSize, days: scope.recentDays ?? 0, allObservations: true,
+    );
+  });
+
   void reportVectorOverlayActive(bool active) {
     _vectorOverlayActive = active;
     if (!active) _tileRefresh.cancel();

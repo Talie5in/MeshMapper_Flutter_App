@@ -81,3 +81,13 @@ Install in place with the same signing key. Open MeshMapper AA in Android Auto
 and tap the dashboard icon. The host controls which media and notification cards
 appear. Open Waze again to make it the most recently used navigation app.
 The experiment does not implement route guidance or handle voice destinations.
+
+## Community coverage
+
+On Android, both maps share a five-minute in-memory cache of regional coverage
+tiles. The phone's Layers control toggles the grid. Settings → Map controls the
+grid size and opacity. The car uses a lighter version of the phone palette.
+The grid respects the radio preset and any recent-only filter. It includes
+published community observations, not private offline recordings. Downloaded
+tiles only disables the live overlay. Missing cells alone do not prove that
+a road has never been driven.

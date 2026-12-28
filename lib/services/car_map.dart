@@ -3,6 +3,9 @@ import 'package:flutter/services.dart';
 import '../providers/app_state_provider.dart';
 import 'external_commands/external_command_models.dart';
 import 'wardrive_route.dart';
+import 'map_coverage.dart';
+import '../utils/coverage_tile_palette.dart';
+import '../utils/mvt_cells.dart';
 
 const _channel = MethodChannel('meshmapper/car');
 
@@ -11,12 +14,18 @@ void unbindCarMap() => _channel.setMethodCallHandler(null);
 // Pull only while the projected screen is visible. Never send radio IDs,
 // credentials or history selections to the car.
 void bindCarMap(AppStateProvider Function() read) {
+  final grid = _CarCoverage();
   _channel.setMethodCallHandler((call) async {
     if (call.method == 'control') {
       return carControl(read(), call.arguments as Map);
     }
     if (call.method != 'snapshot') throw MissingPluginException();
-    return carSnapshot(read());
+    final state = read();
+    final frame = carSnapshot(state);
+    if (frame != null && frame.containsKey('lat')) {
+      frame['grid'] = grid.snapshot(state, call.arguments as List);
+    }
+    return frame;
   });
 }
 
@@ -97,4 +106,69 @@ Future<String> carControl(AppStateProvider state, Map args) async {
     ExternalSessionCommandKind.startSession => 'Wardrive started',
     ExternalSessionCommandKind.stopSession => 'Stopping wardrive',
   };
+}
+
+// Return immediately even on a slow link. Completed tiles are picked up
+// by the next location poll without delaying controls or GPS updates.
+class _CarCoverage {
+  Object? _view;
+  DateTime _expires = DateTime(0);
+  List<List<num>> _rows = [];
+
+  List<List<num>> snapshot(AppStateProvider state, List viewport) {
+    final scope = state.coverageOverlayContext;
+    final gps = state.currentPosition;
+    final prefs = state.preferences;
+    if (scope == null ||
+        gps == null ||
+        !state.vectorOverlayActive ||
+        !prefs.mapTilesEnabled) {
+      _view = null;
+      return _rows = [];
+    }
+    final zoom = (viewport[0] as int).toDouble();
+    final tiles = coverageTiles(gps.latitude, gps.longitude, zoom,
+        (viewport[1] as int).toDouble(), (viewport[2] as int).toDouble());
+    final view = (
+      scope,
+      Object.hashAll(tiles),
+      prefs.colorVisionType,
+      prefs.coverageOverlayOpacity,
+      state.coveragePatchVersion
+    );
+    if (view == _view && DateTime.now().isBefore(_expires)) return _rows;
+    if (_view != view) _rows = [];
+    _view = view;
+    _expires = DateTime.now().add(const Duration(minutes: 5));
+    state.mapCoverage.load(scope, tiles).then((cells) {
+      if (_view != view || state.coverageOverlayContext != scope) return;
+      final merged = {for (final c in cells) c.id: c};
+      for (final patch in state.coveragePatchCells.values) {
+        final b = patch.bounds(scope.gridSize);
+        if (coverageTiles(b[0], b[1], tiles.first.z.toDouble(), 0, 0)
+            .any(tiles.contains)) {
+          merged[patch.id] = patch;
+        }
+      }
+      final alpha = (prefs.coverageOverlayOpacity * 150).round();
+      final colors = [
+        for (var i = 1; i <= 6; i++)
+          int.parse(
+                  CoverageTilePalette.colorsForStatus(prefs.colorVisionType, i)
+                      .first
+                      .substring(1),
+                  radix: 16) |
+              (alpha << 24)
+      ];
+      _rows = [for (final c in merged.values) _row(c, scope.gridSize, colors)];
+    }).catchError((Object error) {
+      if (_view == view) {
+        _expires = DateTime.now().add(const Duration(seconds: 45));
+      }
+    });
+    return _rows;
+  }
+
+  List<num> _row(CoverageCell cell, int size, List<int> colors) =>
+      [...cell.bounds(size), colors[cell.st.clamp(1, 6) - 1]];
 }

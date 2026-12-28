@@ -109,7 +109,8 @@ public final class WardriveCarService extends CarAppService {
                 handler.postDelayed(this::poll, 2000);
             };
             if (source == null) reply.accept(null);
-            else source.call("snapshot", null, reply);
+            else source.call("snapshot", java.util.Arrays.asList(zoom,
+                    area.isEmpty() ? 800 : area.width(), area.isEmpty() ? 400 : area.height()), reply);
         }
 
         private void update(Map<?, ?> next) {
@@ -344,6 +345,18 @@ public final class WardriveCarService extends CarAppService {
             Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
             ink.setTextSize(14 * scale);
             ink.setTextAlign(Paint.Align.CENTER);
+            // North-up, flat camera. Paint coverage beneath live observations,
+            // the planned route and repeaters, with a lighter fill for roads.
+            for (Object entry : (List<?>) frame.get("grid")) {
+                List<?> row = (List<?>) entry;
+                double lat = (double) row.get(0), lon = (double) row.get(1);
+                PointF sw = map.pixelForLatLng(new LatLng(lat, lon));
+                PointF ne = map.pixelForLatLng(new LatLng(lat + (double) row.get(2),
+                        lon + (double) row.get(3)));
+                if (ne.x < 0 || ne.y > area.height() || sw.x > area.width() || sw.y < 0) continue;
+                ink.setColor(((Number) row.get(4)).intValue());
+                canvas.drawRect(sw.x, ne.y, ne.x, sw.y, ink);
+            }
             Path route = new Path();
             boolean first = true;
             for (Object item : (List<?>) frame.get("route")) {
