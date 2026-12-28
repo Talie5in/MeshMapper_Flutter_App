@@ -22,8 +22,10 @@ radio before connecting AA. Server approval of local builds is unverified.
    square in its usual position. All three actions can transmit.
    Discovery is the upstream name for the old passive mode. Test a stop from
    both screens, a new drive, screen lock and a head unit reconnect.
-5. Amber markers group nearby repeaters. Names appear at zoom 13. Blue samples
-   are RX, green is a reply and grey includes pending or unanswered pings.
+5. Amber markers group nearby repeaters. Names appear at zoom 13. The dots use
+   the phone palette. Direct TX echoes are green, TX without echoes red,
+   RX and multi-hop-only echoes purple, Discovery light blue and Trace
+   darker cyan. Unanswered Discovery and Trace are grey.
    A blue arrow shows travel direction. It points up until GPS establishes a course. Online map tiles come from
    OpenFreeMap. The car view requires the phone engine and a GPS lock.
 

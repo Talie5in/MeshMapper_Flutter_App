@@ -821,13 +821,13 @@ public final class WardriveCarService extends CarAppService {
                 canvas.drawPath(route, ink);
                 ink.setStyle(Paint.Style.FILL);
             }
-            int[] colors = {0xff368cff, 0xff87929b, 0xff00c579};
             for (Object item : (List<?>) frame.get("samples")) {
                 List<?> row = (List<?>) item;
                 PointF p = project(map, row);
                 if (p == null)
                     continue;
-                ink.setColor(colors[(int) row.get(2)]);
+                // Flutter sends the phone palette as unsigned ARGB (often a Long).
+                ink.setColor(((Number) row.get(2)).intValue());
                 canvas.drawCircle(p.x, p.y, 4 * scale, ink);
             }
             Map<Long, Group> cells = new LinkedHashMap<>();

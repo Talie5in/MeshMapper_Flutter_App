@@ -8,6 +8,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:mesh_mapper/models/ping_data.dart';
 import 'package:mesh_mapper/models/user_preferences.dart';
 import 'package:mesh_mapper/utils/map_heading.dart';
+import 'package:mesh_mapper/utils/ping_colors.dart';
 import 'package:mesh_mapper/models/log_entry.dart';
 import 'package:mesh_mapper/models/repeater.dart';
 import 'package:mesh_mapper/providers/app_state_provider.dart';
@@ -300,7 +301,7 @@ void main() {
     final drive = _Drive();
     final data = carSnapshot(drive)!;
     expect(data['samples'], [
-      [-34.9, 138.6, 1],
+      [-34.9, 138.6, PingColors.txFail.toARGB32()],
     ]);
     expect(data['repeaters'], [
       [-35.0, 138.61, 'Hill'],
@@ -319,9 +320,58 @@ void main() {
     final wire =
         codec.decodeMessage(codec.encodeMessage(carSnapshot(drive))) as Map;
     expect(wire['samples'], [
-      [-34.9, 138.6, 2],
+      [-34.9, 138.6, PingColors.txSuccess.toARGB32()],
     ]);
     expect(wire.toString(), isNot(contains('secret')));
+  });
+
+  test('projected ping dots use the handset palette for every response type',
+      () {
+    final drive = _Drive();
+    final time = drive.wardriveStartedAt!;
+    drive.rxPings.add(RxPing(
+        latitude: 1,
+        longitude: 2,
+        repeaterId: 'rx',
+        timestamp: time,
+        snr: 1,
+        rssi: -50));
+    for (final success in [true, false]) {
+      drive.discLogEntries.add(DiscLogEntry(
+          timestamp: time,
+          latitude: 1,
+          longitude: 2,
+          discoveredNodes: [
+            if (success)
+              DiscoveredNodeEntry(
+                  repeaterId: 'disc',
+                  nodeType: 'REPEATER',
+                  localSnr: 1,
+                  localRssi: -50,
+                  remoteSnr: 1)
+          ]));
+      drive.traceLogEntries.add(TraceLogEntry(
+          timestamp: time,
+          latitude: 1,
+          longitude: 2,
+          targetRepeaterId: 'trc',
+          success: success));
+    }
+    drive.txPings.last.heardRepeaters
+        .add(const HeardRepeater(repeaterId: 'multi', pathHops: ['hop']));
+    const codec = StandardMessageCodec();
+    final frame =
+        codec.decodeMessage(codec.encodeMessage(carSnapshot(drive))) as Map;
+    expect(
+        (frame['samples'] as List).map((row) => row[2]),
+        [
+          PingColors.rx,
+          PingColors.discSuccess,
+          PingColors.discFail,
+          PingColors.traceSuccess,
+          PingColors.noResponse,
+          PingColors.rx
+        ].map((color) => color.toARGB32()));
   });
 
   test('no stale location while disconnected or waiting for GPS', () {

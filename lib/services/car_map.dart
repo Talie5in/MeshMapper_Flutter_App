@@ -13,6 +13,7 @@ import 'live_speed_limits.dart';
 import 'gps_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/coverage_tile_palette.dart';
+import '../utils/ping_colors.dart';
 import '../utils/mvt_cells.dart';
 
 const _channel = MethodChannel('meshmapper/car');
@@ -200,16 +201,37 @@ Map<String, Object>? carSnapshot(AppStateProvider state) {
     'samples': [
       for (final p in state.rxPings)
         if (start != null && !p.timestamp.isBefore(start))
-          [p.latitude, p.longitude, 0],
+          [p.latitude, p.longitude, PingColors.rx.toARGB32()],
       for (final p in state.discLogEntries)
         if (start != null && !p.timestamp.isBefore(start))
-          [p.latitude, p.longitude, p.discoveredNodes.isEmpty ? 1 : 2],
+          [
+            p.latitude,
+            p.longitude,
+            (p.discoveredNodes.isEmpty
+                    ? PingColors.discFail
+                    : PingColors.discSuccess)
+                .toARGB32()
+          ],
       for (final p in state.traceLogEntries)
         if (start != null && !p.timestamp.isBefore(start))
-          [p.latitude, p.longitude, p.success ? 2 : 1],
+          [
+            p.latitude,
+            p.longitude,
+            (p.success ? PingColors.traceSuccess : PingColors.noResponse)
+                .toARGB32()
+          ],
       for (final p in state.txPings)
         if (start != null && !p.timestamp.isBefore(start))
-          [p.latitude, p.longitude, p.heardRepeaters.isEmpty ? 1 : 2],
+          [
+            p.latitude,
+            p.longitude, // The phone treats multi-hop-only echoes as RX.
+            (p.heardRepeaters.isEmpty
+                    ? PingColors.txFail
+                    : p.heardRepeaters.any((echo) => echo.pathHops == null)
+                        ? PingColors.txSuccess
+                        : PingColors.rx)
+                .toARGB32()
+          ],
     ],
   };
 }
