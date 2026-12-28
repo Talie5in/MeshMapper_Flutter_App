@@ -626,8 +626,8 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// session" and mean it rather than "whatever is in the recent history".
   DateTime? _liveActivitySessionStartedAt;
   Future<Uint8List?> routeTile(String host, int x, int y) =>
-      _apiService.fetchRecentCoverageTile(zone: host, x: x, y: y,
-          gsize: 300, days: 0, allObservations: true);
+      _apiService.fetchRecentCoverageTile(
+          zone: host, x: x, y: y, gsize: 300, days: 0, allObservations: true);
 
   String? get wardriveId => _liveActivitySessionId;
   String get carMode => _autoPingEnabled ? _autoMode.name : 'idle';
@@ -2110,6 +2110,7 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
         ? live
         : current;
   }
+
   ({double lat, double lon})? get lastKnownPosition => _lastKnownPosition;
 
   /// True once startup has checked storage for a saved last position, whether
@@ -2420,8 +2421,13 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
       return Future<Uint8List?>.value();
     }
     return _apiService.fetchRecentCoverageTile(
-      zone: scope.host, z: tile.z, x: tile.x, y: tile.y,
-      gsize: scope.gridSize, days: scope.recentDays ?? 0, allObservations: true,
+      zone: scope.host,
+      z: tile.z,
+      x: tile.x,
+      y: tile.y,
+      gsize: scope.gridSize,
+      days: scope.recentDays ?? 0,
+      allObservations: true,
     );
   });
 

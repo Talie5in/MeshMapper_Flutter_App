@@ -63,7 +63,9 @@ class SettingsScreen extends StatelessWidget {
         children: [
           if (isAutoMode) const AutoPingLockBanner(),
           SettingsSectionCard(children: [
-            if (aaClientBuild && !kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+            if (aaClientBuild &&
+                !kIsWeb &&
+                defaultTargetPlatform == TargetPlatform.android)
               _FolderTile(
                 icon: Icons.route_outlined,
                 title: 'Plan a wardrive',

@@ -555,15 +555,18 @@ class GpsService {
         seed = null;
         if (duplicate) return;
       }
-      if (aaClientBuild && !kIsWeb &&
+      if (aaClientBuild &&
+          !kIsWeb &&
           defaultTargetPlatform == TargetPlatform.android) {
         // Keep the latest speed even when parked. Preserve the phone's 10 m
         // movement gate for position events, RX batching and ping logic.
         _carFix = position;
         final previous = lastDelivered;
-        if (previous != null && _status == GpsStatus.locked &&
+        if (previous != null &&
+            _status == GpsStatus.locked &&
             Geolocator.distanceBetween(previous.latitude, previous.longitude,
-                    position.latitude, position.longitude) < 10) {
+                    position.latitude, position.longitude) <
+                10) {
           return;
         }
         lastDelivered = position;

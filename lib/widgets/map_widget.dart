@@ -3784,7 +3784,8 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
   Timer? _coverageTimer;
   Object? _lastCoverageView;
 
-  bool get _useAppCoverage => personalClientBuild && !kIsWeb && Platform.isAndroid;
+  bool get _useAppCoverage =>
+      personalClientBuild && !kIsWeb && Platform.isAndroid;
 
   // On personal Android builds use the app's regional API client for coverage, sharing
   // decoded cells with the car. The base map remains native MapLibre.
@@ -3796,7 +3797,9 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
     if (source == null || map == null || camera == null) return;
     final app = context.read<AppStateProvider>();
     final scope = app.coverageOverlayContext;
-    if (scope == null || !_showMeshMapperOverlay || !app.preferences.mapTilesEnabled) return;
+    if (scope == null ||
+        !_showMeshMapperOverlay ||
+        !app.preferences.mapTilesEnabled) return;
     final size = MediaQuery.sizeOf(context);
     final side = math.sqrt(size.width * size.width + size.height * size.height);
     final tiles = coverageTiles(camera.target.latitude, camera.target.longitude,
@@ -3806,14 +3809,18 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
     _lastCoverageView = view;
     _coverageTimer?.cancel();
     _coverageTimer = Timer(const Duration(milliseconds: 180), () async {
-      bool current() => mounted && source == _activeCoverageSourceId &&
-          _lastCoverageView == view && app.coverageOverlayContext == scope;
+      bool current() =>
+          mounted &&
+          source == _activeCoverageSourceId &&
+          _lastCoverageView == view &&
+          app.coverageOverlayContext == scope;
       if (!current()) return;
       var success = false;
       try {
         final cells = await app.mapCoverage.load(scope, tiles);
         if (!current()) return;
-        await map.setGeoJsonSource(source, coverageGeoJson(cells,scope.gridSize));
+        await map.setGeoJsonSource(
+            source, coverageGeoJson(cells, scope.gridSize));
         debugLog('[MAP] Community coverage: ${cells.length} cells');
         success = true;
       } catch (e) {
@@ -3942,7 +3949,8 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
       // cf declares the tile format this build understands (blocks carrying
       // `k`); only send it while the decoder, the patch filter and the paint
       // all handle blocks.
-      final url = coverageTemplate(zone, gridSize, appState.radioFilterQuery, recentDays);
+      final url = coverageTemplate(
+          zone, gridSize, appState.radioFilterQuery, recentDays);
       debugLog(
           '[MAP] Coverage overlay source: gsize=$gridSize preset=${appState.radioFilterKey ?? 'any'}');
       // minzoom 2: the server answers z2 and up, zoomed-out tiles as blocks
@@ -3950,7 +3958,8 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
       // so a block colours exactly like a cell.
       final useAppClient = _useAppCoverage;
       if (useAppClient) {
-        await _mapController!.addGeoJsonSource(sourceId, _emptyFeatureCollection());
+        await _mapController!
+            .addGeoJsonSource(sourceId, _emptyFeatureCollection());
       } else {
         await _mapController!.addSource(
           sourceId,
