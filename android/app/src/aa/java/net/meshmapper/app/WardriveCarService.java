@@ -84,6 +84,7 @@ public final class WardriveCarService extends CarAppService {
         // Use it to position the camera, never to crop the map.
         private final Rect area = new Rect();
         private final Rect visible = new Rect();
+        private final SpeedBadge speedBadge = new SpeedBadge();
         private Surface surface;
         private float scale;
         private int zoom = 14, zoomBias;
@@ -490,6 +491,7 @@ public final class WardriveCarService extends CarAppService {
             if (!safe.equals(visible)) {
                 float previous = panelOffset();
                 visible.set(safe);
+                speedBadge.observe(area.width(), safe.left - area.left, area.right - safe.right);
                 if (previous != panelOffset() || live != null)
                     refreshCamera();
             }
@@ -753,7 +755,8 @@ public final class WardriveCarService extends CarAppService {
             p.setTypeface(Typeface.DEFAULT_BOLD);
             canvas.save();
             float unit = Math.min(scale, Math.min(visible.height() / 145f, visible.width() / 140f));
-            canvas.translate(visible.left + 42 * unit, visible.bottom - 59 * unit);
+            float x = speedBadge.centerX((String) frame.get("speedSide"), visible.left, visible.right, unit);
+            canvas.translate(x, visible.bottom - 59 * unit);
             canvas.scale(unit, unit);
             p.setColor(0xcc101926);
             canvas.drawCircle(0, 0, 34, p);

@@ -267,6 +267,22 @@ class _CarSpeedSettingsState extends State<_CarSpeedSettings> {
         if (prefs == null) return const SizedBox.shrink();
         return SettingsSectionCard(title: 'Android Auto', children: [
           ListTile(
+              title: const Text('Speed display side'),
+              subtitle: const Text(
+                  'Auto places speed and limit opposite a wide side panel. Choose your side if needed.'),
+              trailing: DropdownButton<String>(
+                  value: prefs.getString(speedSideKey) ?? 'auto',
+                  items: const [
+                    DropdownMenuItem(value: 'auto', child: Text('Auto')),
+                    DropdownMenuItem(value: 'left', child: Text('Left')),
+                    DropdownMenuItem(value: 'right', child: Text('Right')),
+                  ],
+                  onChanged: (v) async {
+                    if (v == null) return;
+                    await prefs.setString(speedSideKey, v);
+                    if (mounted) setState(() {});
+                  })),
+          ListTile(
               title: const Text('Speed units'),
               subtitle: const Text(
                   'System uses the car when available, then the phone region.'),

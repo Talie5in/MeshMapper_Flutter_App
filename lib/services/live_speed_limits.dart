@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 const speedEndpoint = String.fromEnvironment('SPEED_OVERPASS_URL',
     defaultValue: 'https://overpass-api.de/api/interpreter');
 const liveSpeedKey = 'aa.liveSpeedLimits';
+const speedSideKey = 'aa.speedSide';
 const speedUnitKey = 'aa.speedUnit';
 
 double? postedKmh(Map tags) {

@@ -67,6 +67,7 @@ void bindCarMap(AppStateProvider Function() read,
           openPlanner != null && canPlanFromCar(state, DateTime.now());
       frame['plannerOpen'] = plannerOpen?.call() ?? false;
       final settings = await SharedPreferences.getInstance();
+      frame['speedSide'] = settings.getString(speedSideKey) ?? 'auto';
       frame['speedUnit'] = settings.getString(speedUnitKey) ?? 'system';
       if (settings.getBool(liveSpeedKey) != true || state.offlineMode) {
         limits.clear();
