@@ -42,9 +42,13 @@ androidComponents.onVariants { variant ->
 }
 
 android {
+    if (aaClient) androidResources.noCompress += "mmroads"
     sourceSets.getByName("main") {
         java.srcDir(if (aaClient) "src/aa/java" else "src/phone/java")
-        if (aaClient) res.srcDir("src/aa/res")
+        if (aaClient) {
+            res.srcDir("src/aa/res")
+            assets.srcDir("src/aa/assets")
+        }
     }
     namespace = "net.meshmapper.app"
     compileSdk = flutter.compileSdkVersion

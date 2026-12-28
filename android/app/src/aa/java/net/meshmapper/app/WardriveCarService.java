@@ -86,6 +86,28 @@ public final class WardriveCarService extends CarAppService {
         private boolean fallback, guiding;
         private String lastWarning;
         private NavigationManager navigation;
+        private RoadLimits roads;
+        private boolean triedRoads;
+        private int speedLimit(Map<?, ?> frame) {
+            if (!triedRoads) {
+                triedRoads = true;
+                try (android.content.res.AssetFileDescriptor asset =
+                         getCarContext().getAssets().openFd("limits.mmroads");
+                    java.io.FileInputStream stream =
+                        new java.io.FileInputStream(asset.getFileDescriptor())) {
+                    roads = new RoadLimits(
+                        stream.getChannel().map(java.nio.channels.FileChannel.MapMode.READ_ONLY,
+                            asset.getStartOffset(), asset.getLength()));
+                } catch (java.io.IOException | RuntimeException e) {
+                    android.util.Log.i("WardriveCar", "Speed limits unavailable", e);
+                }
+            }
+            if (roads == null || !frame.containsKey("accuracy"))
+                return 0;
+            return roads.match(
+                (double) frame.get("lat"), (double) frame.get("lon"), (double) frame.get("accuracy"));
+        }
+
         private boolean dashboard() {
             return getCarContext().getResources().getBoolean(R.bool.mesh_dashboard);
         }
@@ -197,6 +219,9 @@ public final class WardriveCarService extends CarAppService {
                 invalidate();
             double speed = ((Number) next.get("speed")).doubleValue();
             zoom = Math.max(7, Math.min(17, automaticZoom(speed) + zoomBias));
+            Map<Object, Object> display = new LinkedHashMap<>(next);
+            display.put("limit", speedLimit(next));
+            next = display;
             boolean changed = !next.equals(data);
             data = next;
             if (newDrive)
@@ -629,6 +654,40 @@ public final class WardriveCarService extends CarAppService {
             }
         }
 
+        private void drawSpeed(Canvas canvas, Map<?, ?> frame) {
+            int kmh = frame.get("kmh") instanceof Number ? ((Number) frame.get("kmh")).intValue() : -1;
+            int limit = ((Number) frame.get("limit")).intValue();
+            boolean over = RoadLimits.over(kmh, limit);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setTypeface(Typeface.DEFAULT_BOLD);
+            canvas.save();
+            float unit = Math.min(scale, Math.min(visible.height() / 145f, visible.width() / 140f));
+            canvas.translate(visible.left + 42 * unit, visible.bottom - 59 * unit);
+            canvas.scale(unit, unit);
+            p.setColor(0xcc101926);
+            canvas.drawCircle(0, 0, 34, p);
+            p.setColor(Color.WHITE);
+            canvas.drawCircle(0, 0, 32, p);
+            p.setColor(over ? 0xffc01729 : 0xff142338);
+            canvas.drawCircle(0, 0, 30, p);
+            p.setColor(Color.WHITE);
+            p.setTextSize(kmh >= 100 ? 24 : 29);
+            canvas.drawText(kmh < 0 ? "–" : Integer.toString(kmh), 0, 5, p);
+            p.setTextSize(11);
+            canvas.drawText("km/h", 0, 19, p);
+            if (limit > 0) {
+                p.setColor(0xffc01729);
+                canvas.drawCircle(0, -61, 24, p);
+                p.setColor(Color.WHITE);
+                canvas.drawCircle(0, -61, 20, p);
+                p.setColor(Color.BLACK);
+                p.setTextSize(limit >= 100 ? 18 : 21);
+                canvas.drawText(Integer.toString(limit), 0, -54, p);
+            }
+            canvas.restore();
+        }
+
         private void drawMarkers(Canvas canvas, Projector map, Map<?, ?> frame, boolean continuous) {
             Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
             ink.setTextSize(14 * scale);
@@ -717,6 +776,7 @@ public final class WardriveCarService extends CarAppService {
                     canvas.drawText(label, x, y - 18 * scale, ink);
                 }
             }
+            drawSpeed(canvas, frame);
             // Project the GPS fix with the same transform as the route and samples.
             PointF fix = project(map, java.util.Arrays.asList(frame.get("lat"), frame.get("lon")));
             if (continuous) {

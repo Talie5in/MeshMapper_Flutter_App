@@ -144,6 +144,30 @@ void main() {
       expect(await grid(11), isEmpty);
     });
   }
+  test('dashboard speed uses fresh nonnegative GPS metres per second', () {
+    final drive = _Drive();
+    Map<String, Object> frame(double speed, int age) {
+      drive.currentPosition = Position(
+          latitude: 0,
+          longitude: 0,
+          timestamp: DateTime.now().subtract(Duration(seconds: age)),
+          accuracy: 5,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          heading: 0,
+          headingAccuracy: 0,
+          speed: speed,
+          speedAccuracy: 1);
+      return carSnapshot(drive)!;
+    }
+
+    expect(frame(0, 0)['kmh'], 0);
+    expect(frame(25, 0)['kmh'], 90);
+    expect(frame(20, 20)['kmh'], isNull);
+    expect(frame(-1, 0)['kmh'], isNull);
+    expect(frame(double.nan, 0)['kmh'], isNull);
+  });
+
   test('phone compass controls the car bearing and defaults to north', () {
     final drive = _Drive()..mapHeading = 137.0;
     expect(carSnapshot(drive)!['bearing'], 0.0);

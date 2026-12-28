@@ -136,3 +136,24 @@ The grid respects the radio preset and any recent-only filter. It includes
 published community observations, not private offline recordings. Downloaded
 tiles only disables the live overlay. Missing cells alone do not prove that
 a road has never been driven.
+
+## Silent speed display
+
+The head unit shows GPS speed in km/h. A dash indicates an unavailable or
+stale reading. The speed badge turns red above a matched numeric road limit.
+The limit is hidden for ambiguous roads, low GPS accuracy and missing data.
+The local index cannot represent all temporary, school, directional or
+variable limits. Follow posted signs. No sound or network lookup is used.
+
+The optional speed index is derived from © OpenStreetMap contributors
+under the [ODbL](https://www.openstreetmap.org/copyright). The local test
+build uses the [South Australia extract](https://download.openstreetmap.fr/extracts/oceania/australia/).
+The generated database is excluded from Git. To regenerate before building AA, run
+
+```sh
+uv run --no-project --with osmium python tool/build_speed_limits.py south_australia-latest.osm.pbf
+```
+
+Without a regional file, the badge shows speed alone. Only AA builds include
+the generated road asset. The database is stored as assets/limits.mmroads in
+the APK. Regenerate it for updated map data.

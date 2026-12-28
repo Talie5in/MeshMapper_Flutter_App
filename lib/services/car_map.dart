@@ -132,6 +132,12 @@ Map<String, Object>? carSnapshot(AppStateProvider state) {
     'lat': gps.latitude,
     'lon': gps.longitude,
     'bearing': bearing,
+    if (gps.speed.isFinite &&
+        gps.speed >= 0 &&
+        now.difference(gps.timestamp).inSeconds <= 10) ...{
+      'kmh': (gps.speed * 3.6).round(),
+      'accuracy': gps.accuracy,
+    },
     'speed': gps.speed.isFinite ? math.max(0.0, gps.speed) : 0.0,
     'follow': !state.preferences.mapAlwaysNorth,
     if (guidance != null) 'guidance': guidance,
