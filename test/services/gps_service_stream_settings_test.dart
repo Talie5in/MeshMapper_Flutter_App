@@ -7,6 +7,16 @@ import 'package:mesh_mapper/services/gps_service.dart';
 /// gap 5 s against 1 s). Both Android providers now ask for one a second;
 /// the 10 m distance filter still decides how often a fix is delivered.
 void main() {
+  test('Android Auto receives stationary speed from either provider', () {
+    for (final native in [false, true]) {
+      final settings = gpsStreamSettings(
+          isAndroid: true,
+          useAndroidLocationManager: native,
+          carSpeed: true) as AndroidSettings;
+      expect(settings.distanceFilter, 0);
+      expect(settings.intervalDuration, const Duration(seconds: 1));
+    }
+  });
   test('Android with Google\'s provider asks for a fix every second', () {
     final settings =
         gpsStreamSettings(isAndroid: true, useAndroidLocationManager: false);

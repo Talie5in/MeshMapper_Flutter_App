@@ -31,6 +31,8 @@ class _Drive implements AppStateProvider {
   @override
   bool hasGpsLock = true;
   @override
+  Position? get carPosition => currentPosition;
+  @override
   Position? currentPosition = Position(
     latitude: -34.9,
     longitude: 138.6,
@@ -152,6 +154,8 @@ void main() {
     }
 
     expect(await tap(0), isTrue);
+    expect(await tap(.02, accuracy: .12), isTrue);
+    expect(await tap(.02, accuracy: .01), isFalse);
     expect(await tap(.1), isFalse);
     expect(await tap(10), isFalse);
     expect(await tap(-1), isFalse);
@@ -162,7 +166,7 @@ void main() {
     drive.hasGpsLock = true;
     activeGuide = DriveGuide(RoadRoute(20, 5, []));
     expect(await tap(0), isFalse);
-    expect(opened, 1);
+    expect(opened, 2);
   });
 
   if (personalClientBuild) {

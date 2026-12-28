@@ -2102,6 +2102,14 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
   final _mapHeading = MapHeading();
   double? get mapHeading => _mapHeading.degrees;
   Position? get currentPosition => _currentPosition;
+  Position? get carPosition {
+    final live = _gpsService.carFix;
+    final current = _currentPosition;
+    return live != null &&
+            (current == null || live.timestamp.isAfter(current.timestamp))
+        ? live
+        : current;
+  }
   ({double lat, double lon})? get lastKnownPosition => _lastKnownPosition;
 
   /// True once startup has checked storage for a saved last position, whether

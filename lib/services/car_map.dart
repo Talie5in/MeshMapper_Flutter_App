@@ -22,7 +22,7 @@ void unbindCarMap() => _channel.setMethodCallHandler(null);
 // Pull only while the projected screen is visible. Never send radio IDs,
 // credentials or history selections to the car.
 bool canPlanFromCar(AppStateProvider state, DateTime now) {
-  final fix = state.currentPosition;
+  final fix = state.carPosition;
   if (activeGuide != null ||
       !state.isConnected ||
       !state.hasGpsLock ||
@@ -30,9 +30,15 @@ bool canPlanFromCar(AppStateProvider state, DateTime now) {
     return false;
   }
   final age = now.difference(fix.timestamp);
+  final speed = GpsService.speedOrNull(fix);
+  // A measured 0.02 m/s with ±0.12 m/s accuracy is normal GPS drift.
+  // The host still enforces parked-only taps and vetoes car motion.
   return !age.isNegative &&
       age.inSeconds < 5 &&
-      GpsService.speedOrNull(fix) == 0;
+      speed != null &&
+      speed >= 0 &&
+      speed < 0.1 &&
+      speed <= fix.speedAccuracy;
 }
 
 void bindCarMap(AppStateProvider Function() read,
@@ -96,7 +102,7 @@ void bindCarMap(AppStateProvider Function() read,
 
 Map<String, Object>? carSnapshot(AppStateProvider state) {
   final start = state.wardriveStartedAt;
-  final gps = state.currentPosition;
+  final gps = state.carPosition;
   if (!state.isConnected) return null;
   if (!state.hasGpsLock || gps == null) return {'waiting': true};
 
@@ -261,7 +267,7 @@ class _CarCoverage {
 
   List<List<num>> snapshot(AppStateProvider state, List viewport) {
     final scope = state.coverageOverlayContext;
-    final gps = state.currentPosition;
+    final gps = state.carPosition;
     final prefs = state.preferences;
     if (scope == null ||
         gps == null ||

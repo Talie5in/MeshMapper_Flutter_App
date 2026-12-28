@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/connection_state.dart';
 import '../utils/debug_logger_io.dart';
+import '../utils/build_flavor.dart';
 import '../utils/geo_validation.dart';
 import 'gps_simulator_service.dart';
 import 'location_consent.dart';
@@ -15,7 +16,7 @@ import 'fix_altitude.dart';
 import 'fix_altitude_resolver.dart';
 
 /// The position stream settings: high accuracy and a 10 m distance filter
-/// everywhere. On Android, both Google's fused provider and Android's own
+/// except for Android Auto, which also needs stationary speed. On Android, both Google's fused provider and Android's own
 /// location service ([useAndroidLocationManager]) are asked for a fix every
 /// second: left unset, the plugin asks every 5 s, and pings reused a stale
 /// fix while driving. `useMSLAltitude` stays off; see the note at the stream.
@@ -23,11 +24,12 @@ import 'fix_altitude_resolver.dart';
 LocationSettings gpsStreamSettings({
   required bool isAndroid,
   required bool useAndroidLocationManager,
+  bool carSpeed = false,
 }) =>
     isAndroid
         ? AndroidSettings(
             accuracy: LocationAccuracy.high,
-            distanceFilter: 10,
+            distanceFilter: carSpeed ? 0 : 10,
             intervalDuration: const Duration(seconds: 1),
             forceLocationManager: useAndroidLocationManager,
           )
@@ -148,6 +150,8 @@ class GpsService {
 
   GpsStatus _status = GpsStatus.permissionDenied;
   Position? _lastPosition;
+  Position? _carFix;
+  Position? get carFix => _simulatorEnabled ? null : _carFix;
   Position? _lastPingPosition;
 
   /// Last ping of ANY type (TX, discovery, trace) for the map's
@@ -186,6 +190,7 @@ class GpsService {
   LocationSettings _streamSettings() => gpsStreamSettings(
         isAndroid: !kIsWeb && defaultTargetPlatform == TargetPlatform.android,
         useAndroidLocationManager: _useAndroidLocationManager,
+        carSpeed: aaClientBuild,
       );
 
   /// Airborne latch state. See [trackAirborne].
@@ -532,6 +537,8 @@ class GpsService {
     // (at 25 m).
     // A stationary phone can get a one-off fix while the distance-filtered
     // stream stays silent. Seed listeners once, only for this watcher.
+    _carFix = null;
+    Position? lastDelivered;
     var streamHasFix = false;
     Position? seed;
     void deliver(Position position, {bool initial = false}) {
@@ -547,6 +554,19 @@ class GpsService {
         final duplicate = position == seed;
         seed = null;
         if (duplicate) return;
+      }
+      if (aaClientBuild && !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.android) {
+        // Keep the latest speed even when parked. Preserve the phone's 10 m
+        // movement gate for position events, RX batching and ping logic.
+        _carFix = position;
+        final previous = lastDelivered;
+        if (previous != null && _status == GpsStatus.locked &&
+            Geolocator.distanceBetween(previous.latitude, previous.longitude,
+                    position.latitude, position.longitude) < 10) {
+          return;
+        }
+        lastDelivered = position;
       }
       _lastPosition = position;
       _altitude.track(position);
