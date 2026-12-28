@@ -729,36 +729,28 @@ public final class WardriveCarService extends CarAppService {
                 return;
             float x = fix.x, y = fix.y;
             Number arrow = (Number) frame.get("arrow");
-            if (arrow != null) {
-                canvas.save();
-                canvas.translate(x, y);
-                canvas.rotate(arrow.floatValue());
-                canvas.scale(scale, scale);
-                Path pointer = new Path();
-                pointer.moveTo(0, -19);
-                pointer.lineTo(13, 13);
-                pointer.lineTo(0, 8);
-                pointer.lineTo(-13, 13);
-                pointer.close();
-                ink.setStyle(Paint.Style.FILL_AND_STROKE);
-                ink.setStrokeJoin(Paint.Join.ROUND);
-                ink.setStrokeWidth(8);
-                ink.setColor(0x99072549);
-                canvas.drawPath(pointer, ink);
-                ink.setStrokeWidth(5);
-                ink.setColor(Color.WHITE);
-                canvas.drawPath(pointer, ink);
-                ink.setStyle(Paint.Style.FILL);
-                ink.setColor(0xff1672f9);
-                canvas.drawPath(pointer, ink);
-                canvas.restore();
-                return;
-            }
-            // A fresh GPS fix has no reliable course until the vehicle moves.
+            canvas.save();
+            canvas.translate(x, y);
+            canvas.rotate(arrow == null ? 0f : arrow.floatValue());
+            canvas.scale(scale, scale);
+            Path pointer = new Path();
+            pointer.moveTo(0, -19);
+            pointer.lineTo(13, 13);
+            pointer.lineTo(0, 8);
+            pointer.lineTo(-13, 13);
+            pointer.close();
+            ink.setStyle(Paint.Style.FILL_AND_STROKE);
+            ink.setStrokeJoin(Paint.Join.ROUND);
+            ink.setStrokeWidth(8);
+            ink.setColor(0x99072549);
+            canvas.drawPath(pointer, ink);
+            ink.setStrokeWidth(5);
             ink.setColor(Color.WHITE);
-            canvas.drawCircle(x, y, 12 * scale, ink);
-            ink.setColor(0xff134ee6);
-            canvas.drawCircle(x, y, 9 * scale, ink);
+            canvas.drawPath(pointer, ink);
+            ink.setStyle(Paint.Style.FILL);
+            ink.setColor(0xff1672f9);
+            canvas.drawPath(pointer, ink);
+            canvas.restore();
         }
     }
 }

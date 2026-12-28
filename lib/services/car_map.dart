@@ -81,7 +81,8 @@ Map<String, Object>? carSnapshot(AppStateProvider state) {
     'speed': gps.speed.isFinite ? math.max(0.0, gps.speed) : 0.0,
     'follow': !state.preferences.mapAlwaysNorth,
     if (guidance != null) 'guidance': guidance,
-    if (heading != null) 'arrow': (heading - bearing) % 360,
+    // Keep the marker upright until GPS supplies a course.
+    'arrow': heading == null ? 0.0 : (heading - bearing) % 360,
     'session': state.wardriveId ?? 'idle',
     'mode': state.carMode,
     'route': [

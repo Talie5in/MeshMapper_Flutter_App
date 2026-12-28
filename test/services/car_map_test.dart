@@ -152,7 +152,9 @@ void main() {
     expect(carSnapshot(drive)!['bearing'], 137.0);
     expect(carSnapshot(drive)!['arrow'], 0.0);
     drive.mapHeading = null;
-    expect(carSnapshot(drive)!.containsKey('arrow'), isFalse);
+    expect(carSnapshot(drive)!['arrow'], 0.0);
+    drive.preferences = drive.preferences.copyWith(mapAlwaysNorth: true);
+    expect(carSnapshot(drive)!['arrow'], 0.0);
     expect(carSnapshot(drive)!['bearing'], 0.0);
   });
 

@@ -24,7 +24,7 @@ radio before connecting AA. Server approval of local builds is unverified.
    both screens, a new drive, screen lock and a head unit reconnect.
 5. Amber markers group nearby repeaters. Names appear at zoom 13. Blue samples
    are RX, green is a reply and grey includes pending or unanswered pings.
-   A blue arrow shows travel direction. A dot marks the fix until GPS establishes a course. Online map tiles come from
+   A blue arrow shows travel direction. It points up until GPS establishes a course. Online map tiles come from
    OpenFreeMap. The car view requires the phone engine and a GPS lock.
 
 ## Routes
