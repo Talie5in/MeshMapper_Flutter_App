@@ -138,7 +138,7 @@ public final class WardriveCarService extends CarAppService {
             if (newDrive || !next.get("mode").equals(data.get("mode"))) invalidate();
             boolean changed = !next.equals(data);
             data = next;
-            if (newDrive) resetMap();
+            if (newDrive) refreshCamera();
             else if (changed || renderer == null) render();
         }
 
@@ -156,7 +156,7 @@ public final class WardriveCarService extends CarAppService {
             return new Action.Builder().setIcon(actionIcon(drawable))
                     .setOnClickListener(() -> {
                         zoom = Math.max(7, Math.min(17, zoom + delta));
-                        resetMap();
+                        refreshCamera();
                     }).build();
         }
 
@@ -230,8 +230,9 @@ public final class WardriveCarService extends CarAppService {
         @Override public void onVisibleAreaChanged(Rect rect) {
             Rect safe = new Rect(rect);
             if (safe.intersect(area) && !safe.equals(visible)) {
+                float previous = panelOffset();
                 visible.set(safe);
-                resetMap();
+                if (previous != panelOffset()) refreshCamera();
             }
         }
 
@@ -243,6 +244,21 @@ public final class WardriveCarService extends CarAppService {
             if (surface != null) surface.release();
             surface = null;
             resetMap();
+        }
+
+        private float panelOffset() {
+            float dx = area.exactCenterX() - visible.exactCenterX();
+            return Math.abs(dx) > area.width() * 0.10f ? dx : 0;
+        }
+
+        // Camera changes can reuse the loaded style and tile cache.
+        private void refreshCamera() {
+            if (busy) {
+                generation++;
+                renderer.cancel();
+                busy = false;
+            }
+            render();
         }
 
         private void resetMap() {
@@ -266,8 +282,8 @@ public final class WardriveCarService extends CarAppService {
             double bearing = (double) frame.get("bearing");
             double latitude = (double) frame.get("lat");
             double longitude = (double) frame.get("lon");
-            float dx = area.exactCenterX() - visible.exactCenterX();
-            if (Math.abs(dx) > area.width() * 0.10f) {
+            float dx = panelOffset();
+            if (dx != 0) {
                 double worldPixels = 512.0 * (1 << zoom);
                 // Convert the dashboard's horizontal offset to world pixels
                 // along the rotated camera's right vector (east, south).
@@ -457,6 +473,33 @@ public final class WardriveCarService extends CarAppService {
             PointF fix = project(map, java.util.Arrays.asList(frame.get("lat"), frame.get("lon")));
             if (fix == null) return;
             float x = fix.x, y = fix.y;
+            Number arrow = (Number) frame.get("arrow");
+            if (arrow != null) {
+                canvas.save();
+                canvas.translate(x, y);
+                canvas.rotate(arrow.floatValue());
+                canvas.scale(scale, scale);
+                Path pointer = new Path();
+                pointer.moveTo(0, -19);
+                pointer.lineTo(13, 13);
+                pointer.lineTo(0, 8);
+                pointer.lineTo(-13, 13);
+                pointer.close();
+                ink.setStyle(Paint.Style.FILL_AND_STROKE);
+                ink.setStrokeJoin(Paint.Join.ROUND);
+                ink.setStrokeWidth(8);
+                ink.setColor(0x99072549);
+                canvas.drawPath(pointer, ink);
+                ink.setStrokeWidth(5);
+                ink.setColor(Color.WHITE);
+                canvas.drawPath(pointer, ink);
+                ink.setStyle(Paint.Style.FILL);
+                ink.setColor(0xff1672f9);
+                canvas.drawPath(pointer, ink);
+                canvas.restore();
+                return;
+            }
+            // A fresh GPS fix has no reliable course until the vehicle moves.
             ink.setColor(Color.WHITE);
             canvas.drawCircle(x, y, 12 * scale, ink);
             ink.setColor(0xff134ee6);

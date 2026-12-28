@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'package:mesh_mapper/services/map_coverage.dart';
+import 'package:mesh_mapper/utils/build_flavor.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
@@ -93,13 +96,63 @@ class _Controls extends _Drive {
   String get carMode => 'hybrid';
 }
 
+class _GridDrive extends _Drive {
+  @override
+  bool vectorOverlayActive = true;
+  @override
+  get coverageOverlayContext =>
+      (host: 'sea', gridSize: 300, radioKey: null, recentDays: null);
+  @override
+  int get coveragePatchVersion => 0;
+  @override
+  Map<int, Never> get coveragePatchCells => const {};
+  @override
+  MapCoverage get mapCoverage => _coverage;
+  final _coverage = MapCoverage((_, tile) async => tile.z == 10
+      ? File('test/fixtures/coverage_cf2_z10_sea_164_357_gsize300.mvt')
+          .readAsBytesSync()
+      : null);
+}
+
 void main() {
+  if (personalClientBuild) {
+    test(
+        'coverage remains visible during a tile change and clears when disabled',
+        () async {
+      final messenger =
+          TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+      final drive = _GridDrive();
+      bindCarMap(() => drive);
+      addTearDown(unbindCarMap);
+      Future<List> grid(int zoom) async {
+        const codec = StandardMethodCodec();
+        late List rows;
+        await messenger.handlePlatformMessage(
+            'meshmapper/car',
+            codec.encodeMethodCall(MethodCall('snapshot', [zoom, 800, 400])),
+            (reply) =>
+                rows = (codec.decodeEnvelope(reply!) as Map)['grid'] as List);
+        return rows;
+      }
+
+      await grid(10);
+      await Future<void>.delayed(Duration.zero);
+      final loaded = await grid(10);
+      expect(loaded, isNotEmpty);
+      expect(await grid(11), loaded);
+      drive.vectorOverlayActive = false;
+      expect(await grid(11), isEmpty);
+    });
+  }
   test('phone compass controls the car bearing and defaults to north', () {
     final drive = _Drive()..mapHeading = 137.0;
     expect(carSnapshot(drive)!['bearing'], 0.0);
+    expect(carSnapshot(drive)!['arrow'], 137.0);
     drive.preferences = drive.preferences.copyWith(mapAlwaysNorth: false);
     expect(carSnapshot(drive)!['bearing'], 137.0);
+    expect(carSnapshot(drive)!['arrow'], 0.0);
     drive.mapHeading = null;
+    expect(carSnapshot(drive)!.containsKey('arrow'), isFalse);
     expect(carSnapshot(drive)!['bearing'], 0.0);
   });
 

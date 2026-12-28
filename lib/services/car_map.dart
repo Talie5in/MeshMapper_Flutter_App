@@ -8,6 +8,7 @@ import '../providers/app_state_provider.dart';
 import 'external_commands/external_command_models.dart';
 import 'wardrive_route.dart';
 import 'map_coverage.dart';
+import 'server_config.dart';
 import '../utils/coverage_tile_palette.dart';
 import '../utils/mvt_cells.dart';
 
@@ -56,11 +57,13 @@ Map<String, Object>? carSnapshot(AppStateProvider state) {
   if (!state.isConnected) return null;
   if (!state.hasGpsLock || gps == null) return {'waiting': true};
 
+  final heading = state.mapHeading;
+  final bearing = state.preferences.mapAlwaysNorth ? 0.0 : (heading ?? 0.0);
   return {
     'lat': gps.latitude,
     'lon': gps.longitude,
-    'bearing':
-        state.preferences.mapAlwaysNorth ? 0.0 : (state.mapHeading ?? 0.0),
+    'bearing': bearing,
+    if (heading != null) 'arrow': (heading - bearing) % 360,
     'session': state.wardriveId ?? 'idle',
     'mode': state.carMode,
     'route': [
@@ -135,6 +138,7 @@ Future<String> carControl(AppStateProvider state, Map args) async {
 // by the next location poll without delaying controls or GPS updates.
 class _CarCoverage {
   Object? _view;
+  Object? _layer;
   DateTime _expires = DateTime(0);
   List<List<num>> _rows = [];
 
@@ -147,6 +151,7 @@ class _CarCoverage {
         !state.vectorOverlayActive ||
         !prefs.mapTilesEnabled) {
       _view = null;
+      _layer = null;
       return _rows = [];
     }
     final zoom = (viewport[0] as int).toDouble();
@@ -160,15 +165,18 @@ class _CarCoverage {
         zoom,
         prefs.mapAlwaysNorth ? width : side,
         prefs.mapAlwaysNorth ? height : side);
-    final view = (
+    // Rows are georeferenced. Reproject them until the replacement
+    // viewport is complete, but never mix regions, filters or palettes.
+    final layer = (
+      ServerConfig.revision.value,
       scope,
-      Object.hashAll(tiles),
       prefs.colorVisionType,
-      prefs.coverageOverlayOpacity,
-      state.coveragePatchVersion
+      prefs.coverageOverlayOpacity
     );
+    final view = (layer, Object.hashAll(tiles), state.coveragePatchVersion);
     if (view == _view && DateTime.now().isBefore(_expires)) return _rows;
-    if (_view != view) _rows = [];
+    if (_layer != layer) _rows = [];
+    _layer = layer;
     _view = view;
     _expires = DateTime.now().add(const Duration(minutes: 5));
     state.mapCoverage.load(scope, tiles).then((cells) {
