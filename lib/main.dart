@@ -19,6 +19,7 @@ import 'services/bluetooth/mobile_bluetooth.dart';
 import 'services/bluetooth/web_bluetooth.dart';
 import 'services/background_service.dart';
 import 'services/car_map.dart';
+import 'screens/route_planner.dart';
 import 'services/app_intents/app_intent_bridge_service.dart';
 import 'services/debug_file_logger.dart';
 import 'services/offline_map_service.dart';
@@ -355,7 +356,9 @@ class _ThemedAppState extends State<_ThemedApp> {
   void initState() {
     super.initState();
     if (aaClientBuild && !kIsWeb && Platform.isAndroid) {
-      bindCarMap(() => context.read<AppStateProvider>());
+      bindCarMap(() => context.read<AppStateProvider>(),
+          openPlanner: () => RoutePlanner.showOnPhone(_navigator.currentState),
+          plannerOpen: () => RoutePlanner.isOpen);
     }
   }
 

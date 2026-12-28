@@ -8,11 +8,40 @@ import '../services/wardrive_route.dart';
 
 class RoutePlanner extends StatefulWidget {
   const RoutePlanner({super.key});
+
+  static ModalRoute<dynamic>? _route;
+  static bool get isOpen => _route?.isCurrent == true;
+
+  static bool showOnPhone(NavigatorState? navigator) {
+    if (navigator == null || !navigator.mounted) return false;
+    if (isOpen) return true;
+    // Avoid stacking planners or closing another dialog over a draft.
+    if (_route?.isActive == true) return false;
+    final page = MaterialPageRoute<void>(builder: (_) => const RoutePlanner());
+    _route = page;
+    navigator.push(page);
+    return true;
+  }
+
   @override
   State<RoutePlanner> createState() => _RoutePlannerState();
 }
 
 class _RoutePlannerState extends State<RoutePlanner> {
+  ModalRoute<dynamic>? _page;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _page = ModalRoute.of(context);
+    RoutePlanner._route = _page;
+  }
+
+  @override
+  void dispose() {
+    if (RoutePlanner._route == _page) RoutePlanner._route = null;
+    super.dispose();
+  }
+
   String origin = '', destination = '', summary = '';
   bool busy = false, reroute = false, liveCoverage = false;
   static AdaptiveCoverage? adaptive;

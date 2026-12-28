@@ -10,6 +10,7 @@ import 'wardrive_route.dart';
 import 'map_coverage.dart';
 import 'server_config.dart';
 import 'live_speed_limits.dart';
+import 'gps_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/coverage_tile_palette.dart';
 import '../utils/mvt_cells.dart';
@@ -20,10 +21,29 @@ void unbindCarMap() => _channel.setMethodCallHandler(null);
 
 // Pull only while the projected screen is visible. Never send radio IDs,
 // credentials or history selections to the car.
-void bindCarMap(AppStateProvider Function() read) {
+bool canPlanFromCar(AppStateProvider state, DateTime now) {
+  final fix = state.currentPosition;
+  if (activeGuide != null ||
+      !state.isConnected ||
+      !state.hasGpsLock ||
+      fix == null) {
+    return false;
+  }
+  final age = now.difference(fix.timestamp);
+  return !age.isNegative &&
+      age.inSeconds < 5 &&
+      GpsService.speedOrNull(fix) == 0;
+}
+
+void bindCarMap(AppStateProvider Function() read,
+    {bool Function()? openPlanner, bool Function()? plannerOpen}) {
   final grid = _CarCoverage();
   final limits = LiveSpeedLimits();
   _channel.setMethodCallHandler((call) async {
+    if (call.method == 'planWardrive') {
+      return canPlanFromCar(read(), DateTime.now()) &&
+          openPlanner?.call() == true;
+    }
     if (call.method == 'endGuidance') {
       projectedRoute = null;
       activeGuide = null;
@@ -36,6 +56,9 @@ void bindCarMap(AppStateProvider Function() read) {
     final state = read();
     final frame = carSnapshot(state);
     if (frame != null && frame.containsKey('lat')) {
+      frame['canPlan'] =
+          openPlanner != null && canPlanFromCar(state, DateTime.now());
+      frame['plannerOpen'] = plannerOpen?.call() ?? false;
       final settings = await SharedPreferences.getInstance();
       frame['speedUnit'] = settings.getString(speedUnitKey) ?? 'system';
       if (settings.getBool(liveSpeedKey) != true || state.offlineMode) {

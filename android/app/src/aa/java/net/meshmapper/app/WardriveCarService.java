@@ -93,7 +93,48 @@ public final class WardriveCarService extends CarAppService {
         private NavigationManager navigation;
         private CarInfo carInfo;
         private Boolean carMiles;
+        private boolean started;
+        private boolean fullMap, searchVisible, phonePrompt, plannerPending, carMoving;
+        private long lastFrameMs;
+
+        private boolean stopped() {
+            return started && !carMoving && status == null && data != null &&
+                Boolean.TRUE.equals(data.get("canPlan")) && !data.containsKey("guidance") &&
+                android.os.SystemClock.elapsedRealtime() - lastFrameMs < 2500;
+        }
+
+        private void refreshSearch() {
+            boolean before = phonePrompt;
+            if (!stopped()) phonePrompt = false;
+            boolean show = fullMap && stopped() && !phonePrompt;
+            if (show != searchVisible || before != phonePrompt) {
+                searchVisible = show;
+                invalidate();
+            }
+        }
+
+        private void openPlanner() {
+            Reader source = reader;
+            if (source == null || !fullMap || !stopped() || plannerPending || phonePrompt) return;
+            plannerPending = true;
+            source.call("planWardrive", null, result -> {
+                plannerPending = false;
+                if (source != reader || !fullMap || !stopped()) return;
+                if (!Boolean.TRUE.equals(result)) {
+                    CarToast.makeText(getCarContext(),"Planner unavailable",CarToast.LENGTH_SHORT).show();
+                    return;
+                }
+                phonePrompt = true;
+                refreshSearch();
+            });
+        }
+
         private final OnCarDataAvailableListener<Speed> speedUnits = value -> {
+            if (!started) return;
+            Float movement = value.getRawSpeedMetersPerSecond().getValue();
+            if (movement == null) movement = value.getDisplaySpeedMetersPerSecond().getValue();
+            carMoving = movement != null && movement != 0f;
+            refreshSearch();
             Integer u = value.getSpeedDisplayUnit().getValue();
             if (u != null && (u == CarUnit.MILES_PER_HOUR || u == CarUnit.KILOMETERS_PER_HOUR))
                 carMiles = u == CarUnit.MILES_PER_HOUR;
@@ -115,7 +156,6 @@ public final class WardriveCarService extends CarAppService {
         private int generation;
         private int loggedGeneration;
         private int request;
-        private boolean started;
         private Map<?, ?> data;
         private MapSnapshotter renderer;
         private List<?> nativeCoverage;
@@ -130,6 +170,7 @@ public final class WardriveCarService extends CarAppService {
         @Override
         public void onStart(LifecycleOwner owner) {
             started = true;
+            carMoving = false;
             listenForUnits();
             if (dashboard()) {
                 navigation = getCarContext().getCarService(NavigationManager.class);
@@ -162,6 +203,7 @@ public final class WardriveCarService extends CarAppService {
                 carInfo = null;
             }
             started = false;
+            phonePrompt = searchVisible = fullMap = plannerPending = false;
             request++;
             handler.removeCallbacksAndMessages(null);
             getCarContext().getCarService(AppManager.class).setSurfaceCallback(null);
@@ -215,6 +257,7 @@ public final class WardriveCarService extends CarAppService {
             }
             if (guiding) publishTrip((Map<?,?>)next.get("guidance"));
             if (message != null) {
+                refreshSearch();
                 if (data != null) {
                     data = null;
                     resetMap();
@@ -239,7 +282,14 @@ public final class WardriveCarService extends CarAppService {
                                              : 0);
             next = display;
             boolean changed = !next.equals(data);
+            if (phonePrompt && (!Boolean.TRUE.equals(next.get("plannerOpen")) ||
+                    !java.util.Objects.equals(next.get("route"),data.get("route")))) {
+                phonePrompt = false;
+                invalidate();
+            }
             data = next;
+            lastFrameMs = android.os.SystemClock.elapsedRealtime();
+            refreshSearch();
             if (newDrive)
                 refreshCamera();
             else if (changed || (live == null && renderer == null))
@@ -345,6 +395,14 @@ public final class WardriveCarService extends CarAppService {
                 return new MessageTemplate.Builder(status != null ? status : "Waiting for phone")
                     .setHeaderAction(Action.APP_ICON)
                     .build();
+            if (phonePrompt && stopped()) {
+                return new MessageTemplate.Builder("Plan a wardrive using your phone screen")
+                    .setHeaderAction(Action.APP_ICON)
+                    .addAction(new Action.Builder().setTitle("Back to map").setOnClickListener(() -> {
+                        phonePrompt = false;
+                        invalidate();
+                    }).build()).build();
+            }
             ActionStrip buttons = new ActionStrip.Builder()
                                       .addAction(zoomButton(R.drawable.car_zoom_in, 1))
                                       .addAction(zoomButton(R.drawable.car_zoom_out, -1))
@@ -354,6 +412,11 @@ public final class WardriveCarService extends CarAppService {
                     .addAction(command(R.drawable.car_ping, "ping", ""))
                     .addAction(modeButton("hybrid", R.drawable.car_hybrid))
                     .addAction(modeButton("passive", R.drawable.car_discovery));
+            if (searchVisible && stopped() && fullMap) {
+                actionsBuilder.addAction(new Action.Builder()
+                    .setIcon(actionIcon(R.drawable.car_search))
+                    .setOnClickListener(ParkedOnlyOnClickListener.create(this::openPlanner)).build());
+            }
             if (guiding)
                 actionsBuilder.addAction(new Action.Builder()
                         .setTitle("End route")
@@ -419,7 +482,12 @@ public final class WardriveCarService extends CarAppService {
         @Override
         public void onVisibleAreaChanged(Rect rect) {
             Rect safe = new Rect(rect);
-            if (safe.intersect(area) && !safe.equals(visible)) {
+            if (!safe.intersect(area)) return;
+            // Dashboard media occupies a large side panel. Ignore small
+            // transient zoom and action-strip insets in the full map.
+            fullMap = safe.width() >= area.width() * .75f && panelCentred(safe);
+            refreshSearch();
+            if (!safe.equals(visible)) {
                 float previous = panelOffset();
                 visible.set(safe);
                 if (previous != panelOffset() || live != null)
@@ -433,11 +501,17 @@ public final class WardriveCarService extends CarAppService {
         }
 
         private void release() {
+            fullMap = false;
+            if (started) refreshSearch();
             closeLive();
             if (surface != null)
                 surface.release();
             surface = null;
             resetMap();
+        }
+
+        private boolean panelCentred(Rect rect) {
+            return Math.abs(rect.exactCenterX()-area.exactCenterX()) <= area.width() * .10f;
         }
 
         private float panelOffset() {

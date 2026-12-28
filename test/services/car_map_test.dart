@@ -12,6 +12,7 @@ import 'package:mesh_mapper/models/log_entry.dart';
 import 'package:mesh_mapper/models/repeater.dart';
 import 'package:mesh_mapper/providers/app_state_provider.dart';
 import 'package:mesh_mapper/services/car_map.dart';
+import 'package:mesh_mapper/services/wardrive_route.dart';
 import 'package:mesh_mapper/services/external_commands/external_command_models.dart';
 
 class _Drive implements AppStateProvider {
@@ -116,6 +117,54 @@ class _GridDrive extends _Drive {
 }
 
 void main() {
+  test('planner tap checks fresh stopped GPS and guidance again', () async {
+    final drive = _Drive();
+    final messenger =
+        TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+    int opened = 0;
+    bindCarMap(() => drive, openPlanner: () {
+      opened++;
+      return true;
+    });
+    addTearDown(() {
+      activeGuide = null;
+      unbindCarMap();
+    });
+    Future<bool> tap(double speed, {int age = 0, double accuracy = 1}) async {
+      drive.currentPosition = Position(
+          latitude: 0,
+          longitude: 0,
+          timestamp: DateTime.now().subtract(Duration(seconds: age)),
+          accuracy: 5,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          heading: 0,
+          headingAccuracy: 0,
+          speed: speed,
+          speedAccuracy: accuracy);
+      const codec = StandardMethodCodec();
+      late bool accepted;
+      await messenger.handlePlatformMessage(
+          'meshmapper/car',
+          codec.encodeMethodCall(const MethodCall('planWardrive')),
+          (reply) => accepted = codec.decodeEnvelope(reply!) as bool);
+      return accepted;
+    }
+
+    expect(await tap(0), isTrue);
+    expect(await tap(.1), isFalse);
+    expect(await tap(10), isFalse);
+    expect(await tap(-1), isFalse);
+    expect(await tap(0, age: 6), isFalse);
+    expect(await tap(0, accuracy: 0), isFalse);
+    drive.hasGpsLock = false;
+    expect(await tap(0), isFalse);
+    drive.hasGpsLock = true;
+    activeGuide = DriveGuide(RoadRoute(20, 5, []));
+    expect(await tap(0), isFalse);
+    expect(opened, 1);
+  });
+
   if (personalClientBuild) {
     test(
         'coverage remains visible during a tile change and clears when disabled',

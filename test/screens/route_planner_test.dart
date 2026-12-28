@@ -4,6 +4,23 @@ import 'package:mesh_mapper/screens/route_planner.dart';
 import 'package:mesh_mapper/services/wardrive_route.dart';
 
 void main() {
+  testWidgets('head unit opens one phone planner and keeps a draft',
+      (tester) async {
+    final key = GlobalKey<NavigatorState>();
+    await tester
+        .pumpWidget(MaterialApp(navigatorKey: key, home: const Scaffold()));
+    expect(RoutePlanner.showOnPhone(key.currentState), true);
+    await tester.pumpAndSettle();
+    expect(RoutePlanner.isOpen, true);
+    await tester.enterText(find.byType(TextField).first, 'Sample start');
+    expect(RoutePlanner.showOnPhone(key.currentState), true);
+    await tester.pumpAndSettle();
+    expect(find.text('Sample start'), findsOneWidget);
+    key.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(RoutePlanner.isOpen, false);
+  });
+
   testWidgets(
       'a parked user can switch between point routing and a budgeted loop',
       (tester) async {

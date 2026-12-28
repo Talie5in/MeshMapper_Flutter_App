@@ -36,7 +36,18 @@ open class PhoneActivity : FlutterActivity() {
         val car = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "meshmapper/car")
         carReader = WardriveCarService.Reader { action, args, reply ->
             car.invokeMethod(action, args, object : MethodChannel.Result {
-                override fun success(result: Any?) = reply.accept(result)
+                override fun success(result: Any?) {
+                    if (action == "planWardrive" && result == true && !hasWindowFocus() && !isFinishing) {
+                        // Reuse the current engine. Android may keep the task in
+                        // the background until the user opens or unlocks the phone.
+                        runCatching {
+                            startActivity(android.content.Intent(this@PhoneActivity, this@PhoneActivity.javaClass)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                                    android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                        }
+                    }
+                    reply.accept(result)
+                }
                 override fun error(code: String, message: String?, details: Any?) = reply.accept(null)
                 override fun notImplemented() = reply.accept(null)
             })

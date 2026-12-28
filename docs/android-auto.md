@@ -27,6 +27,15 @@ radio before connecting AA. Server approval of local builds is unverified.
    A blue arrow shows travel direction. It points up until GPS establishes a course. Online map tiles come from
    OpenFreeMap. The car view requires the phone engine and a GPS lock.
 
+## Parked planner shortcut
+
+With the full map open, tap the magnifying glass to open Plan a wardrive on
+the phone. The host must allow parked-only actions. The shortcut hides during
+guidance, in the dashboard tile, when car speed indicates motion or when the
+phone lacks a fresh, measured zero-speed fix. If Android keeps the phone task
+in the background, open MeshMapper AA while parked to see the planner.
+Back to map dismisses the car prompt without discarding the phone draft.
+
 ## Routes
 
 In Settings → Plan a wardrive, enter addresses or coordinates while parked.
