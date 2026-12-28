@@ -20,7 +20,17 @@ class RoadRoute {
   final double metres;
   final double seconds;
   final List<Fix> points;
-  RoadRoute(this.metres, this.seconds, this.points);
+  final List<RoadStep> steps;
+  RoadRoute(this.metres, this.seconds, this.points, [this.steps = const []]);
+
+  late final offsets = <double>[0, ..._offsets()];
+  Iterable<double> _offsets() sync* {
+    double sum = 0;
+    for (int i = 1; i < points.length; i++) {
+      sum += separation(points[i - 1], points[i]);
+      yield sum;
+    }
+  }
 
   // Sample road segments, including long stretches without junctions.
   late final samples = <Fix>[points.first, ..._sample()];
@@ -79,14 +89,17 @@ class RoutePlan {
 }
 
 // Missing or aggregated tiles cannot establish that a cell is unchecked.
-Future<RoutePlan> chooseRoute(List<RoadRoute> routes,
-    Future<Uint8List?> Function(int, int)? fetch) async {
+Future<RoutePlan> chooseRoute(
+    List<RoadRoute> routes, Future<Uint8List?> Function(int, int)? fetch,
+    {bool loop = false}) async {
   final direct = routes.first;
-  RoutePlan fallback(String reason) => RoutePlan(direct, direct, reason);
+  RoutePlan fallback(String reason) => RoutePlan(direct, direct,
+      loop ? 'Using a loop within budget without coverage ranking.' : reason);
   if (fetch == null) {
     return fallback('No regional coverage available. Using direct route.');
   }
-  final candidates = [direct, ...routes.skip(1).where((r) => r.near(direct))];
+  final candidates =
+      loop ? routes : [direct, ...routes.skip(1).where((r) => r.near(direct))];
   if (candidates.length == 1) {
     return fallback('No nearby alternative within the limits.');
   }
@@ -123,36 +136,233 @@ Future<RoutePlan> chooseRoute(List<RoadRoute> routes,
   return RoutePlan(
       direct,
       best,
-      best == direct
-          ? 'Direct route is best for unchecked cells.'
-          : '${score(best) - score(direct)} more unchecked cells than direct (estimated).');
+      loop
+          ? '${score(best)} potentially unchecked cells on this loop.'
+          : best == direct
+              ? 'Direct route is best for unchecked cells.'
+              : '${score(best) - score(direct)} more unchecked cells than direct (estimated).');
 }
 
-Future<List<RoadRoute>> roadRoutes(Fix a, Fix b) async {
-  final uri = Uri.https('router.project-osrm.org',
-      '/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}', {
-    'alternatives': '3',
+typedef RoadStep = ({double at, double elapsed, String cue});
+
+String _instruction(Map step) {
+  final m = step['maneuver'] as Map;
+  final type = m['type'];
+  final direction =
+      (m['modifier'] as String?)?.replaceAll('uturn', 'U-turn') ?? '';
+  final road = (step['name'] as String?)?.trim() ?? '';
+  final action = switch (type) {
+    'arrive' => 'Arrive at destination',
+    'depart' => 'Continue',
+    'roundabout' ||
+    'rotary' ||
+    'roundabout turn' =>
+      m['exit'] == null ? 'Enter roundabout' : 'Roundabout · exit ${m["exit"]}',
+    'exit roundabout' || 'exit rotary' => 'Exit roundabout',
+    'merge' => 'Merge $direction',
+    'fork' => 'Keep $direction',
+    'off ramp' => 'Take exit $direction',
+    'on ramp' => 'Take ramp $direction',
+    _ when direction == 'U-turn' => 'Make a U-turn',
+    _ when direction == 'straight' || direction.isEmpty => 'Continue',
+    _ => 'Turn $direction',
+  };
+  return road.isEmpty || type == 'arrive'
+      ? action.trim()
+      : '${action.trim()} · $road';
+}
+
+RoadRoute parseRoadRoute(Map r) {
+  final points = <Fix>[
+    for (final pair in r['geometry']['coordinates'])
+      (lat: (pair[1] as num).toDouble(), lon: (pair[0] as num).toDouble())
+  ];
+  if (points.length < 2 ||
+      r['distance'] <= 0 ||
+      points.any((p) => p.lat.abs() > 90 || p.lon.abs() > 180)) {
+    throw const FormatException('No usable road geometry.');
+  }
+  double distance = 0, elapsed = 0;
+  final steps = <RoadStep>[];
+  for (final leg in r['legs']) {
+    for (final step in leg['steps']) {
+      final type = step['maneuver']['type'];
+      if (type != 'depart' && type != 'arrive') {
+        steps.add((at: distance, elapsed: elapsed, cue: _instruction(step)));
+      }
+      distance += step['distance'] as num;
+      elapsed += step['duration'] as num;
+    }
+  }
+  final metres = (r['distance'] as num).toDouble();
+  final seconds = (r['duration'] as num).toDouble();
+  steps.add((at: metres, elapsed: seconds, cue: 'Arrive at destination'));
+  return RoadRoute(metres, seconds, points, steps);
+}
+
+DateTime _lastRequest = DateTime(0);
+Future<List<RoadRoute>> roadRoutes(Fix a, Fix b,
+    {List<Fix> via = const []}) async {
+  final points = [a, ...via, b];
+  final path = points.map((p) => '${p.lon},${p.lat}').join(';');
+  final uri = Uri.https('router.project-osrm.org', '/route/v1/driving/$path', {
+    'alternatives': via.isEmpty ? '3' : 'false',
     'overview': 'full',
     'geometries': 'geojson',
-    'radiuses': '500;500'
+    'steps': 'true',
+    'radiuses':
+        List.filled(points.length, via.isEmpty ? '100' : '300').join(';')
   });
+  // Honour the demo service's request limit, including automatic reroutes.
+  while (DateTime.now().difference(_lastRequest).inMilliseconds < 1100) {
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+  }
+  _lastRequest = DateTime.now();
   final response = await http.get(uri, headers: {
-    'User-Agent': 'MeshMapper-AA/1.0 (local route preview)'
+    'User-Agent': 'MeshMapper-AA/1.0 (local wardrive navigation)'
   }).timeout(const Duration(seconds: 15));
   if (response.statusCode != 200) {
-    throw const FormatException('No driving route');
+    throw const FormatException('No driving route.');
   }
   final routes = jsonDecode(response.body)['routes'] as List;
-  if (routes.isEmpty) throw const FormatException('No driving route');
-  return [
-    for (final r in routes)
-      RoadRoute((r['distance'] as num).toDouble(),
-          (r['duration'] as num).toDouble(), [
-        for (final pair in r['geometry']['coordinates'])
-          (lat: (pair[1] as num).toDouble(), lon: (pair[0] as num).toDouble())
-      ])
-  ];
+  if (routes.isEmpty) throw const FormatException('No driving route.');
+  return [for (final r in routes) parseRoadRoute(r)];
 }
 
-// In-memory preview shared with the projected screen, never persisted.
+bool fitsLoop(RoadRoute r, Fix start, double limit) =>
+    r.metres <= limit &&
+    r.metres >= limit * .25 &&
+    separation(r.points.first, start) < 100 &&
+    separation(r.points.last, start) < 100 &&
+    r.points.every((p) => separation(start, p) <= limit / 2);
+
+Future<List<RoadRoute>> exploreRoutes(Fix start, double limit) async {
+  final routes = <RoadRoute>[];
+  for (final angle in [0.0, math.pi, math.pi / 2]) {
+    Fix anchor(double a) => (
+          lat: start.lat + math.cos(a) * limit / 650000,
+          lon: start.lon +
+              math.sin(a) *
+                  limit /
+                  (650000 * math.cos(start.lat * math.pi / 180))
+        );
+    try {
+      final r = (await roadRoutes(start, start,
+              via: [anchor(angle), anchor(angle + 1.8)]))
+          .first;
+      if (fitsLoop(r, start, limit)) routes.add(r);
+    } on FormatException {
+      continue;
+    }
+  }
+  if (routes.isEmpty) {
+    throw const FormatException(
+        'No nearby loop fits this distance. Try a different budget.');
+  }
+  routes.sort((a, b) => b.metres.compareTo(a.metres));
+  return routes;
+}
+
 RoadRoute? projectedRoute;
+DriveGuide? activeGuide;
+
+class DriveGuide {
+  DriveGuide(this.route, {this.reroute = false, this.fetch = roadRoutes});
+  final Future<List<RoadRoute>> Function(Fix, Fix) fetch;
+  final RoadRoute route;
+  final bool reroute;
+  int segment = 0;
+  double progress = 0;
+  DateTime? offSince, lastAttempt;
+  bool arrived = false, requesting = false;
+  String? error;
+
+  // Project onto road segments, not just junctions. Limit forward jumps at
+  // crossings so the end of a loop cannot match its starting position.
+  Map<String, Object> update(Fix fix, DateTime now) {
+    final d = route.offsets;
+    final pts = route.points;
+    double nearest = double.infinity, along = 0;
+    int best = segment;
+    final cos = math.cos(fix.lat * math.pi / 180);
+    for (int i = math.max(0, segment - 5);
+        i < pts.length - 1 && d[i] <= d[segment + 1] + 800;
+        i++) {
+      final a = pts[i], b = pts[i + 1];
+      final x = (b.lon - a.lon) * cos, y = b.lat - a.lat;
+      final t = (((fix.lon - a.lon) * cos * x + (fix.lat - a.lat) * y) /
+              math.max(1e-20, x * x + y * y))
+          .clamp(0.0, 1.0);
+      final candidate = d[i] + (d[i + 1] - d[i]) * t;
+      if (candidate + 40 < progress * d.last / route.metres) continue;
+      final delta = separation(
+          fix, (lat: a.lat + t * y, lon: a.lon + t * (b.lon - a.lon)));
+      if (delta < nearest - 1) {
+        nearest = delta;
+        best = i;
+        along = candidate;
+      }
+    }
+    if (nearest > 65) {
+      offSince ??= now;
+      return {
+        'cue': requesting ? 'Recalculating…' : error ?? 'Off route',
+        'off': true
+      };
+    }
+    offSince = null;
+    error = null;
+    segment = best;
+    progress = along * route.metres / math.max(1, d.last);
+    final remaining = math.max(0.0, route.metres - progress);
+    arrived = remaining < 30 && separation(fix, pts.last) < 35;
+    double at = 0, elapsed = 0;
+    for (final step in route.steps) {
+      if (step.at > progress + 3 || step == route.steps.last) {
+        final fraction =
+            ((progress - at) / math.max(1, step.at - at)).clamp(0.0, 1.0);
+        final seconds =
+            route.seconds - elapsed - fraction * (step.elapsed - elapsed);
+        return {
+          'cue': arrived ? 'Arrived' : step.cue,
+          'distance': math.max(0.0, step.at - progress),
+          'remaining': remaining,
+          'stepSeconds':
+              math.max(0, ((1 - fraction) * (step.elapsed - elapsed)).round()),
+          'seconds': math.max(0, seconds.round())
+        };
+      }
+      at = step.at;
+      elapsed = step.elapsed;
+    }
+    return {'cue': 'Route preview', 'off': true};
+  }
+
+  Future<void> checkReroute(Fix fix, DateTime now) async {
+    if (!reroute ||
+        requesting ||
+        offSince == null ||
+        now.difference(offSince!).inSeconds < 10 ||
+        (lastAttempt != null && now.difference(lastAttempt!).inSeconds < 60)) {
+      return;
+    }
+    requesting = true;
+    lastAttempt = now;
+    try {
+      final next = (await fetch(fix, route.points.last)).first;
+      if (activeGuide != this || offSince == null) return;
+      if (next.seconds > route.seconds + 600 ||
+          next.metres >
+              route.metres - progress + math.min(5000, route.metres * .10)) {
+        error = 'Detour too long · review when parked';
+        return;
+      }
+      projectedRoute = next;
+      activeGuide = DriveGuide(next, reroute: true)..lastAttempt = now;
+    } catch (_) {
+      error = 'Off route · routing unavailable';
+    } finally {
+      requesting = false;
+    }
+  }
+}

@@ -6,60 +6,74 @@ import android.graphics.*;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Surface;
-
 import androidx.car.app.*;
 import androidx.car.app.model.*;
-import androidx.car.app.navigation.model.NavigationTemplate;
+import androidx.car.app.navigation.NavigationManager;
+import androidx.car.app.navigation.NavigationManagerCallback;
+import androidx.car.app.navigation.model.Destination;
 import androidx.car.app.navigation.model.MapController;
 import androidx.car.app.navigation.model.MapWithContentTemplate;
+import androidx.car.app.navigation.model.NavigationTemplate;
+import androidx.car.app.navigation.model.RoutingInfo;
+import androidx.car.app.navigation.model.Step;
+import androidx.car.app.navigation.model.TravelEstimate;
+import androidx.car.app.navigation.model.Trip;
 import androidx.car.app.validation.HostValidator;
 import androidx.core.graphics.drawable.IconCompat;
 import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.LifecycleOwner;
-
-import org.maplibre.android.MapLibre;
-import org.maplibre.android.maps.Style;
-import org.maplibre.android.style.sources.TileSet;
-import org.maplibre.android.style.sources.VectorSource;
-import org.maplibre.android.style.layers.FillLayer;
-import org.maplibre.android.style.layers.PropertyFactory;
-import org.maplibre.android.style.expressions.Expression;
-import org.maplibre.android.camera.CameraPosition;
-import org.maplibre.android.geometry.LatLng;
-import org.maplibre.android.snapshotter.MapSnapshot;
-import org.maplibre.android.snapshotter.MapSnapshotter;
-
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.maplibre.android.MapLibre;
+import org.maplibre.android.camera.CameraPosition;
+import org.maplibre.android.geometry.LatLng;
+import org.maplibre.android.maps.Style;
+import org.maplibre.android.snapshotter.MapSnapshot;
+import org.maplibre.android.snapshotter.MapSnapshotter;
+import org.maplibre.android.style.expressions.Expression;
+import org.maplibre.android.style.layers.FillLayer;
+import org.maplibre.android.style.layers.PropertyFactory;
+import org.maplibre.android.style.sources.TileSet;
+import org.maplibre.android.style.sources.VectorSource;
 
 public final class WardriveCarService extends CarAppService {
-    public interface Reply { void accept(Object value); }
-    public interface Reader { void call(String method, Object args, Reply reply); }
+    public interface Reply {
+        void accept(Object value);
+    }
+    public interface Reader {
+        void call(String method, Object args, Reply reply);
+    }
     // Owned by the phone engine. No second Flutter engine or radio connection.
     public static Reader reader;
 
-    @Override public HostValidator createHostValidator() {
+    @Override
+    public HostValidator createHostValidator() {
         return new HostValidator.Builder(this)
-                .addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample).build();
+            .addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample)
+            .build();
     }
 
-    @Override public Session onCreateSession() {
+    @Override
+    public Session onCreateSession() {
         return new Session() {
             private DriveScreen screen;
-            @Override public Screen onCreateScreen(Intent intent) {
+            @Override
+            public Screen onCreateScreen(Intent intent) {
                 MapLibre.getInstance(getApplicationContext());
                 screen = new DriveScreen(getCarContext());
                 return screen;
             }
-            @Override public void onCarConfigurationChanged(Configuration config) {
-                if (screen != null) screen.resetMap();
+            @Override
+            public void onCarConfigurationChanged(Configuration config) {
+                if (screen != null)
+                    screen.resetMap();
             }
         };
     }
 
-    private static final class DriveScreen extends Screen implements SurfaceCallback,
-            DefaultLifecycleObserver {
+    private static final class DriveScreen
+        extends Screen implements SurfaceCallback, DefaultLifecycleObserver {
         private final Handler handler = new Handler(Looper.getMainLooper());
         // The host reports an unobscured rectangle inside the full drawing surface.
         // Use it to position the camera, never to crop the map.
@@ -67,7 +81,14 @@ public final class WardriveCarService extends CarAppService {
         private final Rect visible = new Rect();
         private Surface surface;
         private float scale;
-        private int zoom = 13;
+        private int zoom = 14, zoomBias;
+        private CarMapDisplay live;
+        private boolean fallback, guiding;
+        private String lastWarning;
+        private NavigationManager navigation;
+        private boolean dashboard() {
+            return getCarContext().getResources().getBoolean(R.bool.mesh_dashboard);
+        }
         private int generation;
         private int loggedGeneration;
         private int request;
@@ -83,13 +104,32 @@ public final class WardriveCarService extends CarAppService {
             getLifecycle().addObserver(this);
         }
 
-        @Override public void onStart(LifecycleOwner owner) {
+        @Override
+        public void onStart(LifecycleOwner owner) {
             started = true;
+            if (dashboard()) {
+                navigation = getCarContext().getCarService(NavigationManager.class);
+                navigation.setNavigationManagerCallback(new NavigationManagerCallback() {
+                    @Override
+                    public void onStopNavigation() {
+                        guiding = false;
+                        if (reader != null)
+                            reader.call("endGuidance", null, ignored -> {});
+                    }
+                });
+            }
             getCarContext().getCarService(AppManager.class).setSurfaceCallback(this);
             poll();
         }
 
-        @Override public void onStop(LifecycleOwner owner) {
+        @Override
+        public void onStop(LifecycleOwner owner) {
+            if (navigation != null) {
+                if (guiding)
+                    navigation.navigationEnded();
+                guiding = false;
+                navigation.clearNavigationManagerCallback();
+            }
             started = false;
             request++;
             handler.removeCallbacksAndMessages(null);
@@ -99,7 +139,8 @@ public final class WardriveCarService extends CarAppService {
         }
 
         private void poll() {
-            if (!started) return;
+            if (!started)
+                return;
             int id = ++request;
             Reader source = reader;
             handler.postDelayed(() -> {
@@ -110,23 +151,38 @@ public final class WardriveCarService extends CarAppService {
                 }
             }, 5000);
             Reply reply = value -> {
-                if (id != request || !started) return;
+                if (id != request || !started)
+                    return;
                 request++;
                 update(source == reader && value instanceof Map ? (Map<?, ?>) value : null);
-                handler.postDelayed(this::poll, 2000);
+                handler.postDelayed(this::poll, 1000);
             };
-            if (source == null) reply.accept(null);
-            else source.call("snapshot", java.util.Arrays.asList(zoom,
-                    area.isEmpty() ? 800 : area.width(), area.isEmpty() ? 400 : area.height()), reply);
+            if (source == null)
+                reply.accept(null);
+            else
+                source.call("snapshot",
+                    java.util.Arrays.asList(zoom, area.isEmpty() ? 800 : area.width(),
+                        area.isEmpty() ? 400 : area.height()),
+                    reply);
         }
 
         private void update(Map<?, ?> next) {
-            String message = next == null ? "Connect your radio on the phone only when parked."
-                    : next.containsKey("waiting") ? "Waiting for GPS" : null;
+            String message = next == null     ? "Connect your radio on the phone only when parked."
+                : next.containsKey("waiting") ? "Waiting for GPS"
+                                              : null;
             if (!java.util.Objects.equals(status, message)) {
                 status = message;
                 invalidate();
             }
+            boolean guide = message == null && next.containsKey("guidance");
+            if (navigation != null && guide != guiding) {
+                if (guide)
+                    navigation.navigationStarted();
+                else
+                    navigation.navigationEnded();
+                guiding = guide;
+            }
+            if (guiding) publishTrip((Map<?,?>)next.get("guidance"));
             if (message != null) {
                 if (data != null) {
                     data = null;
@@ -135,11 +191,18 @@ public final class WardriveCarService extends CarAppService {
                 return;
             }
             boolean newDrive = data == null || !next.get("session").equals(data.get("session"));
-            if (newDrive || !next.get("mode").equals(data.get("mode"))) invalidate();
+            if (newDrive || !next.get("mode").equals(data.get("mode")))
+                invalidate();
+            if (data != null && !java.util.Objects.equals(next.get("guidance"), data.get("guidance")))
+                invalidate();
+            double speed = ((Number) next.get("speed")).doubleValue();
+            zoom = Math.max(7, Math.min(17, automaticZoom(speed) + zoomBias));
             boolean changed = !next.equals(data);
             data = next;
-            if (newDrive) refreshCamera();
-            else if (changed || renderer == null) render();
+            if (newDrive)
+                refreshCamera();
+            else if (changed || (live == null && renderer == null))
+                render();
         }
 
         // The projection host can retain old resource IDs across APK updates.
@@ -152,12 +215,27 @@ public final class WardriveCarService extends CarAppService {
             return new CarIcon.Builder(IconCompat.createWithBitmap(bitmap)).build();
         }
 
+        private int autoLevel = 14;
+        private int automaticZoom(double speed) {
+            if (speed > 23)
+                autoLevel = 12;
+            else if (speed < 7)
+                autoLevel = 14;
+            else if (speed > 10 && speed < 20 || autoLevel == 14 && speed > 10
+                || autoLevel == 12 && speed < 20)
+                autoLevel = 13;
+            return autoLevel;
+        }
+
         private Action zoomButton(int drawable, int delta) {
-            return new Action.Builder().setIcon(actionIcon(drawable))
-                    .setOnClickListener(() -> {
-                        zoom = Math.max(7, Math.min(17, zoom + delta));
-                        refreshCamera();
-                    }).build();
+            return new Action.Builder()
+                .setIcon(actionIcon(drawable))
+                .setOnClickListener(() -> {
+                    zoom = Math.max(7, Math.min(17, zoom + delta));
+                    zoomBias = zoom - autoLevel;
+                    refreshCamera();
+                })
+                .build();
         }
 
         private boolean pending;
@@ -165,21 +243,26 @@ public final class WardriveCarService extends CarAppService {
         private Action command(int drawable, String operation, String mode) {
             Reader source = reader;
             Object session = data.get("session");
-            return new Action.Builder().setIcon(actionIcon(drawable)).setOnClickListener(() -> {
-                if (!started || pending || source == null || source != reader || data == null) return;
-                pending = true;
-                Map<String, Object> args = new LinkedHashMap<>();
-                args.put("operation", operation);
-                args.put("mode", mode);
-                args.put("session", session);
-                args.put("issued", System.currentTimeMillis());
-                source.call("control", args, result -> {
-                    pending = false;
-                    if (!started) return;
-                    String text = result instanceof String ? (String) result : "Phone unavailable";
-                    CarToast.makeText(getCarContext(), text, CarToast.LENGTH_SHORT).show();
-                });
-            }).build();
+            return new Action.Builder()
+                .setIcon(actionIcon(drawable))
+                .setOnClickListener(() -> {
+                    if (!started || pending || source == null || source != reader || data == null)
+                        return;
+                    pending = true;
+                    Map<String, Object> args = new LinkedHashMap<>();
+                    args.put("operation", operation);
+                    args.put("mode", mode);
+                    args.put("session", session);
+                    args.put("issued", System.currentTimeMillis());
+                    source.call("control", args, result -> {
+                        pending = false;
+                        if (!started)
+                            return;
+                        String text = result instanceof String ? (String) result : "Phone unavailable";
+                        CarToast.makeText(getCarContext(), text, CarToast.LENGTH_SHORT).show();
+                    });
+                })
+                .build();
         }
 
         private Action modeButton(String mode, int drawable) {
@@ -187,39 +270,104 @@ public final class WardriveCarService extends CarAppService {
             return command(active ? R.drawable.car_stop : drawable, active ? "stop" : "start", mode);
         }
 
-        @Override public Template onGetTemplate() {
-            if (status != null || data == null) return new MessageTemplate.Builder(status != null ? status : "Waiting for phone")
-                    .setHeaderAction(Action.APP_ICON).build();
+        private TravelEstimate estimate(double metres, long seconds) {
+            DateTimeWithZone eta = DateTimeWithZone.create(
+                System.currentTimeMillis() + seconds * 1000, java.util.TimeZone.getDefault());
+            return new TravelEstimate.Builder(distance(metres), eta)
+                .setRemainingTimeSeconds(seconds)
+                .build();
+        }
+
+        private void publishTrip(Map<?, ?> guidance) {
+            Trip.Builder trip = new Trip.Builder();
+            if (guidance.containsKey("off")) {
+                trip.setLoading(true);
+            } else {
+                trip.addDestination(new Destination.Builder().setName("Destination").build(),
+                    estimate((double) guidance.get("remaining"),
+                        ((Number) guidance.get("seconds")).longValue()));
+                trip.addStep(new Step.Builder((String) guidance.get("cue")).build(),
+                    estimate((double) guidance.get("distance"),
+                        ((Number) guidance.get("stepSeconds")).longValue()));
+            }
+            navigation.updateTrip(trip.build());
+        }
+
+        private Distance distance(double m) {
+            return m < 1000 ? Distance.create(Math.round(m), Distance.UNIT_METERS)
+                            : Distance.create(Math.round(m / 100) / 10.0, Distance.UNIT_KILOMETERS);
+        }
+
+        @Override
+        public Template onGetTemplate() {
+            if (status != null || data == null)
+                return new MessageTemplate.Builder(status != null ? status : "Waiting for phone")
+                    .setHeaderAction(Action.APP_ICON)
+                    .build();
             ActionStrip buttons = new ActionStrip.Builder()
-                    .addAction(zoomButton(R.drawable.car_zoom_in, 1))
-                    .addAction(zoomButton(R.drawable.car_zoom_out, -1)).build();
-            ActionStrip actions = new ActionStrip.Builder()
+                                      .addAction(zoomButton(R.drawable.car_zoom_in, 1))
+                                      .addAction(zoomButton(R.drawable.car_zoom_out, -1))
+                                      .build();
+            ActionStrip.Builder actionsBuilder =
+                new ActionStrip.Builder()
                     .addAction(command(R.drawable.car_ping, "ping", ""))
                     .addAction(modeButton("hybrid", R.drawable.car_hybrid))
-                    .addAction(modeButton("passive", R.drawable.car_discovery)).build();
+                    .addAction(modeButton("passive", R.drawable.car_discovery));
+            if (guiding)
+                actionsBuilder.addAction(new Action.Builder()
+                        .setTitle("End route")
+                        .setOnClickListener(() -> {
+                            if (reader != null)
+                                reader.call("endGuidance", null, ignored -> {});
+                        })
+                        .build());
+            ActionStrip actions = actionsBuilder.build();
             // Local DHU experiment only. POI builds require a content panel.
-            if ((getCarContext().getApplicationInfo().flags
-                    & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-                return new NavigationTemplate.Builder()
-                        .setActionStrip(actions).setMapActionStrip(buttons).build();
+            if (dashboard()) {
+                NavigationTemplate.Builder template =
+                    new NavigationTemplate.Builder().setActionStrip(actions).setMapActionStrip(buttons);
+                Map<?,?> guide = (Map<?,?>)data.get("guidance");
+                if (guide != null) {
+                    String cue = (String) guide.get("cue");
+                    if (guide.containsKey("off")) {
+                        template.setNavigationInfo(new RoutingInfo.Builder().setLoading(true).build());
+                        if (!cue.equals(lastWarning))
+                            CarToast.makeText(getCarContext(), cue, CarToast.LENGTH_LONG).show();
+                        lastWarning = cue;
+                    } else {
+                        long seconds = ((Number) guide.get("seconds")).longValue();
+                        lastWarning = null;
+                        template.setDestinationTravelEstimate(
+                            estimate((double) guide.get("remaining"), seconds));
+                        template.setNavigationInfo(new RoutingInfo.Builder()
+                                .setCurrentStep(new Step.Builder(cue).build(),
+                                    distance((double) guide.get("distance")))
+                                .build());
+                    }
+                }
+                return template.build();
             }
             String mode = (String) data.get("mode");
             Pane statusPane = new Pane.Builder()
-                    .addRow(new Row.Builder().setTitle("Wardrive · " +
+                    .addRow(new Row.Builder().setTitle(data.containsKey("guidance")
+                            ? (String)((Map<?,?>)data.get("guidance")).get("cue") : "Wardrive · " +
                             ("passive".equals(mode) ? "Discovery" : mode)).build()).build();
             return new MapWithContentTemplate.Builder()
-                    .setActionStrip(actions)
-                    .setContentTemplate(new PaneTemplate.Builder(statusPane).build())
-                    .setMapController(new MapController.Builder().setMapActionStrip(buttons).build())
-                    .build();
+                .setActionStrip(actions)
+                .setContentTemplate(new PaneTemplate.Builder(statusPane).build())
+                .setMapController(new MapController.Builder().setMapActionStrip(buttons).build())
+                .build();
         }
 
-        @Override public void onSurfaceAvailable(SurfaceContainer container) {
+        @Override
+        public void onSurfaceAvailable(SurfaceContainer container) {
             release();
             if (!started) {
-                if (container.getSurface() != null) container.getSurface().release();
+                if (container.getSurface() != null)
+                    container.getSurface().release();
                 return;
             }
+            fallback = false;
             surface = container.getSurface();
             scale = Math.max(1f, container.getDpi() / 160f);
             area.set(0, 0, container.getWidth(), container.getHeight());
@@ -227,21 +375,26 @@ public final class WardriveCarService extends CarAppService {
             resetMap();
         }
 
-        @Override public void onVisibleAreaChanged(Rect rect) {
+        @Override
+        public void onVisibleAreaChanged(Rect rect) {
             Rect safe = new Rect(rect);
             if (safe.intersect(area) && !safe.equals(visible)) {
                 float previous = panelOffset();
                 visible.set(safe);
-                if (previous != panelOffset()) refreshCamera();
+                if (previous != panelOffset() || live != null)
+                    refreshCamera();
             }
         }
 
-        @Override public void onSurfaceDestroyed(SurfaceContainer container) {
+        @Override
+        public void onSurfaceDestroyed(SurfaceContainer container) {
             release();
         }
 
         private void release() {
-            if (surface != null) surface.release();
+            closeLive();
+            if (surface != null)
+                surface.release();
             surface = null;
             resetMap();
         }
@@ -261,21 +414,96 @@ public final class WardriveCarService extends CarAppService {
             render();
         }
 
-        private void resetMap() {
-            generation++;
-            loggedGeneration = 0;
-            if (renderer != null) renderer.cancel();
-            renderer = null;
-            busy = false;
-            if (surface != null) {
-                paint(null, null);
-                render();
+        private void closeLive() {
+            if (live != null) {
+                live.close();
+                live = null;
             }
         }
 
+        private void resetMap() {
+            closeLive();
+            generation++;
+            loggedGeneration = 0;
+            if (renderer != null)
+                renderer.cancel();
+            renderer = null;
+            busy = false;
+            // A CPU canvas takes ownership of the surface producer. Leave the
+            // surface untouched until the virtual display has connected.
+            if (surface != null && data != null)
+                render();
+        }
+
+        private Style.Builder style(List<?> coverage) {
+            String style = getCarContext().isDarkMode() ? "dark" : "bright";
+            Style.Builder builder =
+                new Style.Builder().fromUri("https://tiles.openfreemap.org/styles/" + style);
+            if (coverage != null) {
+                TileSet tiles = new TileSet("2.2.0", (String) coverage.get(0));
+                tiles.setMinZoom(2);
+                tiles.setMaxZoom(14);
+                builder.withSource(new VectorSource("mesh-grid", tiles))
+                    .withLayer(new FillLayer("mesh-cells", "mesh-grid")
+                            .withSourceLayer("coverage")
+                            .withProperties(
+                                PropertyFactory.fillColor(Expression.raw((String) coverage.get(1))),
+                                PropertyFactory.fillOpacity(((Number) coverage.get(2)).floatValue())));
+            }
+            return builder;
+        }
+
+        private boolean continuous(Map<?, ?> frame) {
+            if (fallback)
+                return false;
+            List<?> coverage = (List<?>) frame.get("nativeCoverage");
+            if (!java.util.Objects.equals(coverage, nativeCoverage)) {
+                closeLive();
+                nativeCoverage = coverage;
+            }
+            if (live == null) {
+                CarMapDisplay created = new CarMapDisplay();
+                live = created;
+                try {
+                    created.open(getCarContext(), surface, area, scale, style(coverage),
+                        coverage != null,
+                        (canvas, projection, current)
+                            -> drawMarkers(canvas, projection::toScreenLocation, current, true),
+                        () -> {
+                            if (live != created)
+                                return;
+                            closeLive();
+                            fallback = true;
+                            render();
+                        });
+                } catch (RuntimeException e) {
+                    android.util.Log.w("WardriveCar", "Continuous map unavailable", e);
+                    closeLive();
+                    fallback = true;
+                    return false;
+                }
+            }
+            boolean follow = Boolean.TRUE.equals(frame.get("follow"));
+            double inset = panelOffset() * 2;
+            double top = follow ? area.height() * .32 : 0;
+            CameraPosition position =
+                new CameraPosition.Builder()
+                    .target(new LatLng((double) frame.get("lat"), (double) frame.get("lon")))
+                    .bearing((double) frame.get("bearing"))
+                    .zoom(zoom)
+                    .tilt(follow ? 36 : 0)
+                    .padding(Math.max(0, inset), top, Math.max(0, -inset), 0)
+                    .build();
+            live.update(frame, position, visible);
+            return true;
+        }
+
         private void render() {
-            if (surface == null || data == null || area.isEmpty() || busy) return;
+            if (surface == null || data == null || area.isEmpty() || busy)
+                return;
             Map<?, ?> frame = data;
+            if (continuous(frame))
+                return;
             // Android Auto overlays the media tile on the full map surface.
             // Ignore small insets from transient zoom buttons, and follow large
             // side panels on either side without changing the map scale.
@@ -295,48 +523,43 @@ public final class WardriveCarService extends CarAppService {
                 longitude = (longitude + 540.0) % 360.0 - 180.0;
             }
             CameraPosition camera = new CameraPosition.Builder()
-                    .target(new LatLng(latitude, longitude)).bearing(bearing)
-                    .zoom(zoom).build();
+                                        .target(new LatLng(latitude, longitude))
+                                        .bearing(bearing)
+                                        .zoom(zoom)
+                                        .build();
             List<?> coverage = (List<?>) frame.get("nativeCoverage");
             if (!java.util.Objects.equals(nativeCoverage, coverage)) {
-                if (renderer != null) renderer.cancel();
+                if (renderer != null)
+                    renderer.cancel();
                 renderer = null;
                 nativeCoverage = coverage;
             }
             if (renderer == null) {
-                String style = getCarContext().isDarkMode() ? "dark" : "bright";
-                Style.Builder builder = new Style.Builder()
-                        .fromUri("https://tiles.openfreemap.org/styles/" + style);
-                if (coverage != null) {
-                    TileSet tiles = new TileSet("2.2.0", (String) coverage.get(0));
-                    tiles.setMinZoom(2);
-                    tiles.setMaxZoom(14);
-                    builder.withSource(new VectorSource("mesh-grid", tiles))
-                            .withLayer(new FillLayer("mesh-cells", "mesh-grid")
-                                    .withSourceLayer("coverage")
-                                    .withProperties(
-                                            PropertyFactory.fillColor(Expression.raw((String) coverage.get(1))),
-                                            PropertyFactory.fillOpacity(((Number) coverage.get(2)).floatValue())));
-                }
+                Style.Builder builder = style(coverage);
                 renderer = new MapSnapshotter(getCarContext(),
-                        new MapSnapshotter.Options(area.width(), area.height())
-                                .withStyleBuilder(builder)
-                                .withCameraPosition(camera).withAttribution(true));
-            } else renderer.setCameraPosition(camera);
+                    new MapSnapshotter.Options(area.width(), area.height())
+                        .withStyleBuilder(builder)
+                        .withCameraPosition(camera)
+                        .withAttribution(true));
+            } else
+                renderer.setCameraPosition(camera);
             busy = true;
             int token = ++generation;
             handler.postDelayed(() -> failed(token), 12000);
             renderer.start(snapshot -> {
-                if (token != generation) return;
+                if (token != generation)
+                    return;
                 generation++;
                 busy = false;
                 paint(snapshot, frame);
-                if (frame != data) handler.post(this::render);
+                if (frame != data)
+                    handler.post(this::render);
             }, error -> failed(token));
         }
 
         private void failed(int token) {
-            if (generation != token) return;
+            if (generation != token)
+                return;
             generation++;
             renderer.cancel();
             renderer = null;
@@ -345,7 +568,8 @@ public final class WardriveCarService extends CarAppService {
         }
 
         private void paint(MapSnapshot map, Map<?, ?> frame) {
-            if (surface == null || !surface.isValid()) return;
+            if (surface == null || !surface.isValid())
+                return;
             try {
                 Canvas canvas = surface.lockCanvas(null);
                 try {
@@ -353,14 +577,20 @@ public final class WardriveCarService extends CarAppService {
                     if (map != null) {
                         if (loggedGeneration == 0) {
                             loggedGeneration = generation;
-                            android.util.Log.d("WardriveCar", "Surface " + area + " visible " + visible
-                                    + " canvas " + canvas.getWidth() + "x" + canvas.getHeight()
-                                    + " map " + map.getBitmap().getWidth() + "x" + map.getBitmap().getHeight());
+                            android.util.Log.d("WardriveCar",
+                                "Surface " + area + " visible " + visible + " canvas "
+                                    + canvas.getWidth() + "x" + canvas.getHeight() + " map "
+                                    + map.getBitmap().getWidth() + "x" + map.getBitmap().getHeight());
                         }
                         canvas.drawBitmap(map.getBitmap(), null, area, null);
                         canvas.clipRect(area);
                         canvas.translate(area.left, area.top);
-                        drawMarkers(canvas, map, frame);
+                        drawMarkers(canvas, loc -> {
+                            PointF p = map.pixelForLatLng(loc);
+                            p.x *= (float) area.width() / map.getBitmap().getWidth();
+                            p.y *= (float) area.height() / map.getBitmap().getHeight();
+                            return p;
+                        }, frame, false);
                     } else if (data != null) {
                         Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
                         text.setColor(Color.WHITE);
@@ -371,16 +601,18 @@ public final class WardriveCarService extends CarAppService {
                 } finally {
                     surface.unlockCanvasAndPost(canvas);
                 }
-            } catch (Surface.OutOfResourcesException | IllegalArgumentException | IllegalStateException e) {
+            } catch (
+                Surface.OutOfResourcesException | IllegalArgumentException | IllegalStateException e) {
                 // Host may revoke the surface while a snapshot is completing.
                 android.util.Log.w("WardriveCar", "Surface unavailable", e);
             }
         }
 
-        private PointF project(MapSnapshot map, List<?> row) {
+        interface Projector {
+            PointF pixelForLatLng(LatLng location);
+        }
+        private PointF project(Projector map, List<?> row) {
             PointF p = map.pixelForLatLng(new LatLng((double) row.get(0), (double) row.get(1)));
-            p.x *= (float) area.width() / map.getBitmap().getWidth();
-            p.y *= (float) area.height() / map.getBitmap().getHeight();
             return p.x >= 0 && p.y >= 0 && p.x < area.width() && p.y < area.height() ? p : null;
         }
 
@@ -388,52 +620,61 @@ public final class WardriveCarService extends CarAppService {
             final PointF point;
             final String name;
             int count = 1;
-            Group(PointF point, String name) { this.point = point; this.name = name; }
+            Group(PointF point, String name) {
+                this.point = point;
+                this.name = name;
+            }
         }
 
-        private void drawMarkers(Canvas canvas, MapSnapshot map, Map<?, ?> frame) {
+        private void drawMarkers(Canvas canvas, Projector map, Map<?, ?> frame, boolean continuous) {
             Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
             ink.setTextSize(14 * scale);
             ink.setTextAlign(Paint.Align.CENTER);
-            // Project every corner so coverage stays attached to roads on turns.
-            Path cell = new Path();
-            for (Object entry : (List<?>) frame.get("grid")) {
-                List<?> row = (List<?>) entry;
-                double south = (double) row.get(0), west = (double) row.get(1);
-                double north = south + (double) row.get(2), east = west + (double) row.get(3);
-                PointF sw = map.pixelForLatLng(new LatLng(south, west));
-                PointF se = map.pixelForLatLng(new LatLng(south, east));
-                PointF ne = map.pixelForLatLng(new LatLng(north, east));
-                PointF nw = map.pixelForLatLng(new LatLng(north, west));
-                cell.rewind();
-                cell.moveTo(sw.x, sw.y);
-                cell.lineTo(se.x, se.y);
-                cell.lineTo(ne.x, ne.y);
-                cell.lineTo(nw.x, nw.y);
-                cell.close();
-                ink.setColor(((Number) row.get(4)).intValue());
-                canvas.drawPath(cell, ink);
+            if (!continuous) {
+                // Project every corner so coverage stays attached to roads on turns.
+                Path cell = new Path();
+                for (Object entry : (List<?>) frame.get("grid")) {
+                    List<?> row = (List<?>) entry;
+                    double south = (double) row.get(0), west = (double) row.get(1);
+                    double north = south + (double) row.get(2), east = west + (double) row.get(3);
+                    PointF sw = map.pixelForLatLng(new LatLng(south, west));
+                    PointF se = map.pixelForLatLng(new LatLng(south, east));
+                    PointF ne = map.pixelForLatLng(new LatLng(north, east));
+                    PointF nw = map.pixelForLatLng(new LatLng(north, west));
+                    cell.rewind();
+                    cell.moveTo(sw.x, sw.y);
+                    cell.lineTo(se.x, se.y);
+                    cell.lineTo(ne.x, ne.y);
+                    cell.lineTo(nw.x, nw.y);
+                    cell.close();
+                    ink.setColor(((Number) row.get(4)).intValue());
+                    canvas.drawPath(cell, ink);
+                }
+                Path route = new Path();
+                boolean first = true;
+                for (Object item : (List<?>) frame.get("route")) {
+                    List<?> pair = (List<?>) item;
+                    PointF point =
+                        map.pixelForLatLng(new LatLng((double) pair.get(0), (double) pair.get(1)));
+                    float x = point.x, y = point.y;
+                    if (first) {
+                        route.moveTo(x, y);
+                        first = false;
+                    } else
+                        route.lineTo(x, y);
+                }
+                ink.setStyle(Paint.Style.STROKE);
+                ink.setStrokeWidth(5 * scale);
+                ink.setColor(0xff864ce2);
+                canvas.drawPath(route, ink);
+                ink.setStyle(Paint.Style.FILL);
             }
-            Path route = new Path();
-            boolean first = true;
-            for (Object item : (List<?>) frame.get("route")) {
-                List<?> pair = (List<?>) item;
-                PointF point = map.pixelForLatLng(new LatLng((double) pair.get(0), (double) pair.get(1)));
-                float x = point.x * area.width() / map.getBitmap().getWidth();
-                float y = point.y * area.height() / map.getBitmap().getHeight();
-                if (first) { route.moveTo(x, y); first = false; }
-                else route.lineTo(x, y);
-            }
-            ink.setStyle(Paint.Style.STROKE);
-            ink.setStrokeWidth(5 * scale);
-            ink.setColor(0xff864ce2);
-            canvas.drawPath(route, ink);
-            ink.setStyle(Paint.Style.FILL);
             int[] colors = {0xff368cff, 0xff87929b, 0xff00c579};
             for (Object item : (List<?>) frame.get("samples")) {
                 List<?> row = (List<?>) item;
                 PointF p = project(map, row);
-                if (p == null) continue;
+                if (p == null)
+                    continue;
                 ink.setColor(colors[(int) row.get(2)]);
                 canvas.drawCircle(p.x, p.y, 4 * scale, ink);
             }
@@ -442,11 +683,14 @@ public final class WardriveCarService extends CarAppService {
             for (Object item : (List<?>) frame.get("repeaters")) {
                 List<?> row = (List<?>) item;
                 PointF p = project(map, row);
-                if (p == null) continue;
+                if (p == null)
+                    continue;
                 long key = ((long) (p.x / size) << 32) | (long) (p.y / size);
                 Group group = cells.get(key);
-                if (group == null) cells.put(key, new Group(p, (String) row.get(2)));
-                else group.count++;
+                if (group == null)
+                    cells.put(key, new Group(p, (String) row.get(2)));
+                else
+                    group.count++;
             }
             for (Group group : cells.values()) {
                 float x = group.point.x, y = group.point.y;
@@ -459,19 +703,27 @@ public final class WardriveCarService extends CarAppService {
                     ink.setColor(Color.BLACK);
                     canvas.drawText(group.count > 99 ? "99+" : "" + group.count, x, y + 5 * scale, ink);
                 } else if (zoom >= 13) {
-                    String label = android.text.TextUtils.ellipsize(group.name,
-                            new android.text.TextPaint(ink), 128 * scale,
-                            android.text.TextUtils.TruncateAt.END).toString();
+                    String label = android.text.TextUtils
+                                       .ellipsize(group.name, new android.text.TextPaint(ink),
+                                           128 * scale, android.text.TextUtils.TruncateAt.END)
+                                       .toString();
                     ink.setColor(0xff182232);
                     float half = ink.measureText(label) / 2 + 5 * scale;
-                    canvas.drawRoundRect(x-half, y-34*scale, x+half, y-12*scale, 4, 4, ink);
+                    canvas.drawRoundRect(x - half, y - 34 * scale, x + half, y - 12 * scale, 4, 4, ink);
                     ink.setColor(Color.WHITE);
                     canvas.drawText(label, x, y - 18 * scale, ink);
                 }
             }
             // Project the GPS fix with the same transform as the route and samples.
             PointF fix = project(map, java.util.Arrays.asList(frame.get("lat"), frame.get("lon")));
-            if (fix == null) return;
+            if (continuous) {
+                // The camera interpolates between fixes. Anchor the car to its
+                // padded centre instead of jumping ahead to the newest fix.
+                fix = new PointF(area.exactCenterX() + panelOffset(),
+                    area.height() * (Boolean.TRUE.equals(frame.get("follow")) ? .66f : .50f));
+            }
+            if (fix == null)
+                return;
             float x = fix.x, y = fix.y;
             Number arrow = (Number) frame.get("arrow");
             if (arrow != null) {

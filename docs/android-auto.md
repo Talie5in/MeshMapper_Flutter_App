@@ -16,7 +16,7 @@ radio before connecting AA. Server approval of local builds is unverified.
 3. Open MeshMapper AA on the phone, grant permissions and connect the radio.
    Open MeshMapper AA on the DHU. Check day/night, zoom and GPS loss.
 4. The phone retains its map, zoom, session and controls. The head unit polls
-   every two seconds while visible. Its action strip uses the phone's admission
+   once per second while visible. Its action strip uses the phone's admission
    and cooldown checks. From left to right, the antenna sends a ping, opposing
    arrows start Hybrid and radar starts Discovery. A running mode uses a stop
    square in its usual position. All three actions can transmit.
@@ -43,10 +43,22 @@ estimate and may be inaccurate near zone boundaries. Missing or coarse tiles,
 ties, more than 24 tiles, routes over 100 km and offline recording fall back
 to the direct route. The public server may return only one route.
 
-Google Maps handles directions. Alternative previews pass up to three intermediate
-stops. Google can recalculate, change the route or ignore stops. Review the
-actual route and distance before starting. MeshMapper AA does not provide
-turn-by-turn guidance, voice commands or automatic rerouting.
+Fastest uses OSRM’s first route. Coverage ranks alternatives as described above.
+Explore tries three nearby loops with a 5–30 km distance budget. It sends
+intermediate points to OSRM, rejects loops outside the budget and estimates
+unobserved cells when regional data is available. It cannot guarantee that
+a street is accessible, unmapped or safe to drive.
+
+Preview draws the trip. Start head unit guidance enables visual directions,
+remaining distance and estimated arrival in the experimental dashboard build.
+Optional off-route recalculation sends a new position and destination to OSRM
+after ten seconds away from the route, at most once per minute. Recalculation
+uses direct routing and is disabled for Explore and offline recording.
+Use End route in the car or End guidance on the phone. Guidance runs only
+while this car screen is active and the phone has a radio connection and GPS.
+No traffic, spoken instructions or background navigation. The public OSRM
+demo is for testing. See its [usage policy](https://routing.openstreetmap.de/about.html).
+The separate Google Maps handoff can recalculate the route and ignore stops.
 
 Google requires [driving relevance for POI apps](https://developer.android.com/docs/quality-guidelines/car-app-quality).
 Eligibility and the action layout on hardware are unverified.
@@ -79,10 +91,13 @@ flutter build apk --debug --dart-define=PERSONAL_CLIENT=true --dart-define=AA_CL
 
 ## Map layout
 
-The local debug build uses NavigationTemplate to preview a centred map without
-a legend or side panel on the DHU. This is a layout experiment only. It does
-not implement turn-by-turn navigation or establish navigation eligibility.
-The non-debug POI layout retains a one-row session status panel.
+A persistent MapLibre texture renders into a private virtual display on the
+host surface. Watch logcat for `WardriveCar: Continuous map ready`. If the
+display cannot start or the style times out, the snapshot renderer remains
+available. Rotate with Heading uses a tilted forward view. Always North keeps
+the map flat. Speed controls zoom and the zoom buttons adjust its offset.
+The POI layout retains a one-row panel. The debug dashboard uses NavigationTemplate.
+These experiments do not establish eligibility for distribution.
 
 ## Desktop Head Unit dashboard experiment
 
@@ -92,7 +107,7 @@ Only debug builds honour this switch. Omit it to return to the POI category.
 Install in place with the same signing key. Open MeshMapper AA in Android Auto
 and tap the dashboard icon. The host controls which media and notification cards
 appear. Open Waze again to make it the most recently used navigation app.
-The experiment does not implement route guidance or handle voice destinations.
+Voice destinations are unsupported. For UnknownAuto updates, transfer the APK to Downloads and install through UnknownAuto instead of using the script’s install flag.
 
 ## Community coverage
 

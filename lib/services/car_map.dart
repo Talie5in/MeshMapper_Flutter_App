@@ -21,6 +21,11 @@ void unbindCarMap() => _channel.setMethodCallHandler(null);
 void bindCarMap(AppStateProvider Function() read) {
   final grid = _CarCoverage();
   _channel.setMethodCallHandler((call) async {
+    if (call.method == 'endGuidance') {
+      projectedRoute = null;
+      activeGuide = null;
+      return null;
+    }
     if (call.method == 'control') {
       return carControl(read(), call.arguments as Map);
     }
@@ -57,12 +62,25 @@ Map<String, Object>? carSnapshot(AppStateProvider state) {
   if (!state.isConnected) return null;
   if (!state.hasGpsLock || gps == null) return {'waiting': true};
 
+  final guide = activeGuide;
+  final fix = (lat: gps.latitude, lon: gps.longitude);
+  final now = DateTime.now();
+  final guidance = guide?.update(fix, now);
+  if (guide != null && guide.arrived) {
+    activeGuide = null;
+    projectedRoute = null;
+  } else if (guide != null && !state.offlineMode) {
+    guide.checkReroute(fix, now);
+  }
   final heading = state.mapHeading;
   final bearing = state.preferences.mapAlwaysNorth ? 0.0 : (heading ?? 0.0);
   return {
     'lat': gps.latitude,
     'lon': gps.longitude,
     'bearing': bearing,
+    'speed': gps.speed.isFinite ? math.max(0.0, gps.speed) : 0.0,
+    'follow': !state.preferences.mapAlwaysNorth,
+    if (guidance != null) 'guidance': guidance,
     if (heading != null) 'arrow': (heading - bearing) % 360,
     'session': state.wardriveId ?? 'idle',
     'mode': state.carMode,
@@ -158,7 +176,8 @@ class _CarCoverage {
     final width = (viewport[1] as int).toDouble();
     final height = (viewport[2] as int).toDouble();
     // A diagonal-sized square covers all headings without fetching on turns.
-    final side = math.sqrt(width * width + height * height);
+    // A tilted camera shows more ground beyond the centre than behind it.
+    final side = math.sqrt(width * width + height * height) * 1.65;
     final tiles = coverageTiles(
         gps.latitude,
         gps.longitude,

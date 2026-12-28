@@ -66,6 +66,7 @@ android {
         applicationId = if (standalone) "net.meshmapper.aa" else "net.meshmapper.app"
         manifestPlaceholders["meshLabel"] = if (standalone) "MeshMapper AA" else "MeshMapper"
         manifestPlaceholders["meshCarCategory"] = "POI"
+        if (aaClient) resValue("bool", "mesh_dashboard", "false")
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion  // MapLibre GL requires 23+
@@ -84,7 +85,10 @@ android {
     }
 
     buildTypes {
-        if (dashboard) getByName("debug").manifestPlaceholders["meshCarCategory"] = "NAVIGATION"
+        if (dashboard) getByName("debug").apply {
+            manifestPlaceholders["meshCarCategory"] = "NAVIGATION"
+            resValue("bool", "mesh_dashboard", "true")
+        }
         release {
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

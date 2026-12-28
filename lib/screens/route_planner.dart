@@ -14,9 +14,12 @@ class RoutePlanner extends StatefulWidget {
 
 class _RoutePlannerState extends State<RoutePlanner> {
   String origin = '', destination = '', summary = '';
-  bool preferGaps = true, busy = false;
+  bool busy = false, reroute = false;
+  static String mode = 'Coverage';
+  double budget = 10;
+  bool get loop => mode == 'Explore';
   RoutePlan? plan;
-  RoadRoute? selected = projectedRoute;
+
   static bool via = false, fromGps = false;
 
   Future<(Fix, String)> resolve(String text) async {
@@ -39,8 +42,9 @@ class _RoutePlannerState extends State<RoutePlanner> {
   }
 
   void reset() {
+    activeGuide = null;
     plan = null;
-    selected = projectedRoute = null;
+    projectedRoute = null;
     summary = '';
   }
 
@@ -58,26 +62,29 @@ class _RoutePlannerState extends State<RoutePlanner> {
       final a = origin.isEmpty
           ? ((lat: gps!.latitude, lon: gps.longitude), 'Current location')
           : await resolve(origin);
-      final b = await resolve(destination);
+      final b = loop ? a : await resolve(destination);
       if (!mounted) return;
-      final routes = await roadRoutes(a.$1, b.$1);
+      final routes = loop
+          ? await exploreRoutes(a.$1, budget * 1000)
+          : await roadRoutes(a.$1, b.$1);
       if (!mounted) return;
       final host = state.coverageHostCode;
-      final result = preferGaps
+      final result = mode != 'Fastest'
           ? await chooseRoute(
                   routes,
                   host == null || state.offlineMode
                       ? null
-                      : (x, y) => state.routeTile(host, x, y))
+                      : (x, y) => state.routeTile(host, x, y),
+                  loop: loop)
               .timeout(const Duration(seconds: 35),
                   onTimeout: () => RoutePlan(routes.first, routes.first,
-                      'Coverage timed out. Using direct route.'))
+                      'Coverage timed out. Using first route.'))
           : RoutePlan(routes.first, routes.first, 'Direct route');
       if (!mounted) return;
-      via = result.chosen != result.direct;
+      via = loop || result.chosen != result.direct;
       fromGps = origin.isEmpty;
       plan = result;
-      selected = projectedRoute = result.chosen;
+      projectedRoute = result.chosen;
       summary = '${a.$2} → ${b.$2}\n${result.reason}';
     } on FormatException catch (e) {
       summary = e.message;
@@ -103,7 +110,7 @@ class _RoutePlannerState extends State<RoutePlanner> {
 
   @override
   Widget build(BuildContext context) {
-    final route = selected;
+    final route = projectedRoute;
     return Scaffold(
         appBar: AppBar(title: const Text('Plan a wardrive')),
         body: ListView(padding: const EdgeInsets.all(16), children: [
@@ -117,47 +124,92 @@ class _RoutePlannerState extends State<RoutePlanner> {
                     origin = v.trim();
                     reset();
                   })),
-          TextField(
-              enabled: !busy,
-              decoration: const InputDecoration(labelText: 'Destination'),
-              onChanged: (v) => setState(() {
-                    destination = v.trim();
-                    reset();
-                  })),
-          SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Prefer unchecked cells'),
-              subtitle: const Text(
-                  'Up to 10% or 5 km extra, whichever is less. At most 10 extra minutes and 1.5 km from the direct route.'),
-              value: preferGaps,
-              onChanged: busy
+          const SizedBox(height: 16),
+          SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: [
+                for (final m in ['Fastest', 'Coverage', 'Explore'])
+                  ButtonSegment(value: m, label: Text(m))
+              ],
+              selected: {mode},
+              onSelectionChanged: busy
                   ? null
                   : (v) => setState(() {
-                        preferGaps = v;
+                        mode = v.single;
                         reset();
                       })),
+          if (loop) ...[
+            Text('Return to start · up to ${budget.round()} km'),
+            Slider(
+                value: budget,
+                min: 5,
+                max: 30,
+                divisions: 5,
+                onChanged: busy
+                    ? null
+                    : (v) => setState(() {
+                          budget = v;
+                          reset();
+                        })),
+            const Text(
+                'Compare nearby loops for unchecked cells. Review the route before starting.'),
+          ] else ...[
+            TextFormField(
+                initialValue: destination,
+                enabled: !busy,
+                decoration: const InputDecoration(labelText: 'Destination'),
+                onChanged: (v) => setState(() {
+                      destination = v.trim();
+                      reset();
+                    })),
+            if (mode == 'Coverage')
+              const Text(
+                  'Prefer unchecked cells within 10% or 5 km extra, whichever is less. At most 10 extra minutes and 1.5 km from the direct route.'),
+          ],
           const Text(
-              'Preview uses Android place search and sends endpoints to the public OSRM demo. Coverage checks use MeshMapper’s current region. Online even in offline recording mode.'),
+              'Preview uses Android place search and sends route coordinates, including loop waypoints, to the public OSRM demo. Coverage checks use MeshMapper’s current region. Online even in offline recording mode.'),
           FilledButton(
-              onPressed: busy || destination.isEmpty ? null : calculate,
+              onPressed:
+                  busy || (!loop && destination.isEmpty) ? null : calculate,
               child: Text(busy ? 'Checking routes…' : 'Preview on head unit')),
           if (summary.isNotEmpty) Text(summary),
           if (route != null) ...[
-            if (plan != null && plan!.direct != plan!.chosen)
+            if (!loop && plan != null && plan!.direct != plan!.chosen)
               Text('Direct · ${stats(plan!.direct)}'),
             Text('Preview · ${stats(route)}',
                 style: Theme.of(context).textTheme.titleMedium),
-            const Text(
-                'Google Maps recalculates directions and may change the route. Check distance and stops before starting.'),
-            OutlinedButton(
-                onPressed: () =>
-                    openMaps(route.mapsUrl(via: via, fromGps: fromGps)),
-                child: const Text('Review directions in Google Maps')),
-            TextButton(
-                onPressed: () => setState(reset),
-                child: const Text('Clear preview')),
+            if (activeGuide == null) ...[
+              if (!loop)
+                SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: reroute,
+                    onChanged: (v) => setState(() => reroute = v),
+                    title: const Text('Recalculate off route'),
+                    subtitle: const Text(
+                        'Sends new GPS coordinates and destination to OSRM. Returns to direct routing. Disabled during offline recording.')),
+              FilledButton.icon(
+                  icon: const Icon(Icons.navigation),
+                  label: const Text('Start head unit guidance'),
+                  onPressed: () => setState(() => activeGuide =
+                      DriveGuide(route, reroute: !loop && reroute))),
+            ] else
+              FilledButton(
+                  onPressed: () => setState(reset),
+                  child: const Text('End guidance')),
+            if (!loop)
+              const Text(
+                  'Google Maps recalculates directions and may change the route. Check distance and stops before starting.'),
+            if (!loop)
+              OutlinedButton(
+                  onPressed: () =>
+                      openMaps(route.mapsUrl(via: via, fromGps: fromGps)),
+                  child: const Text('Review directions in Google Maps')),
+            if (activeGuide == null)
+              TextButton(
+                  onPressed: () => setState(reset),
+                  child: const Text('Clear preview')),
           ],
-          if (destination.isNotEmpty && !busy)
+          if (!loop && destination.isNotEmpty && !busy)
             TextButton(
                 onPressed: () =>
                     openMaps(Uri.https('www.google.com', '/maps/dir/', {
