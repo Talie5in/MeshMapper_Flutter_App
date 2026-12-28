@@ -400,7 +400,9 @@ public final class WardriveCarService extends CarAppService {
         }
 
         private float panelOffset() {
-            float dx = area.exactCenterX() - visible.exactCenterX();
+            // Screen coordinates increase to the right. Positive means the map tile
+            // is to the right of the surface centre (media on the left).
+            float dx = visible.exactCenterX() - area.exactCenterX();
             return Math.abs(dx) > area.width() * 0.10f ? dx : 0;
         }
 
@@ -510,7 +512,8 @@ public final class WardriveCarService extends CarAppService {
             double bearing = (double) frame.get("bearing");
             double latitude = (double) frame.get("lat");
             double longitude = (double) frame.get("lon");
-            float dx = panelOffset();
+            // Snapshot cameras move the world centre opposite to the marker.
+            float dx = -panelOffset();
             if (dx != 0) {
                 double worldPixels = 512.0 * (1 << zoom);
                 // Convert the dashboard's horizontal offset to world pixels
