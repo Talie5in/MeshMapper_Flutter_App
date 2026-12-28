@@ -5526,6 +5526,11 @@ void main() {
     final account = find.text('MeshMapper Account');
     final status = find.text('Installation Status');
     final about = find.text('About & Support');
+    // The optional Android Auto planner adds a row above Account & Access.
+    if (about.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(about, 100);
+      await tester.pumpAndSettle();
+    }
     final access = find.ancestor(
         of: find.text('Account & Access'), matching: find.byType(Card));
     expect(find.descendant(of: access, matching: account), findsOneWidget);

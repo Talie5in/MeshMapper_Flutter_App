@@ -4,7 +4,7 @@ This experimental Android Auto POI app requires Car App API 7 or later.
 The standalone APK uses net.meshmapper.aa and can coexist with net.meshmapper.app.
 It has its own data, permissions and sign-in. Choose MeshMapper AA for login
 callbacks if Android offers both apps. Disconnect the original app from the
-radio before connecting AA. Server approval of local builds is unverified.
+radio before connecting AA. Backend access depends on server approval for each installation.
 
 ## Parked test
 
@@ -104,17 +104,38 @@ All three Flutter defines default to false. Use a full rebuild after changing th
 | `AA_STANDALONE` | Uses `net.meshmapper.aa` and the MeshMapper AA label. Requires `AA_CLIENT=true`. |
 | `PERSONAL_CLIENT` | Enables upstream personal client access and the Android coverage workaround independently of projection. |
 
-For integrated projection use `flutter build apk --debug --dart-define=AA_CLIENT=true`.
-This keeps the original MeshMapper package ID. Use the standalone build below
-for side-by-side testing on a phone with MeshMapper installed.
+### Upstream and local configurations
+
+| Configuration | Flutter defines set to true | Android package | Access flow |
+| --- | --- | --- | --- |
+| Standard phone | None | `net.meshmapper.app` | Standard |
+| Integrated Android Auto | `AA_CLIENT` | `net.meshmapper.app` | Standard |
+| Side-by-side Android Auto | `AA_CLIENT`, `AA_STANDALONE` | `net.meshmapper.aa` | Standard |
+| Personal side-by-side | `AA_CLIENT`, `AA_STANDALONE`, `PERSONAL_CLIENT` | `net.meshmapper.aa` | Personal request available |
+
+For an upstream Android Auto build, use only
+`flutter build apk --debug --dart-define=AA_CLIENT=true`. The label stays
+MeshMapper. The existing signing configuration, portal callback
+(`meshmapper-auth://callback`) and grant coordinator remain in use.
+A local debug build has its own signing certificate even with the original
+package ID. Use a standalone build to keep the store app installed.
 
 Use Flutter 3.47.5, JDK 21, Android SDK 36 and NDK 28.2.13676358.
-For this checkout run `source ../.mesh-build/env.sh` in Bash first.
+Prepare the checkout before building.
 
 ```sh
 flutter pub get
 dart run build_runner build --delete-conflicting-outputs
-flutter test test/services/car_map_test.dart test/services/wardrive_route_test.dart
+```
+
+With the Android SDK and Flutter on the build machine, run
+`tool/test/android_auto_builds.sh` to check the first three configurations.
+It runs the release guard, auth and car map tests and inspects the debug APKs.
+By default it leaves the standalone POI APK in the build directory without installing it.
+Pass `phone`, `integrated` or `standalone` to check one configuration.
+For personal testing, build again with the explicit flags below.
+
+```sh
 flutter build apk --debug --dart-define=PERSONAL_CLIENT=true --dart-define=AA_CLIENT=true --dart-define=AA_STANDALONE=true
 ```
 
