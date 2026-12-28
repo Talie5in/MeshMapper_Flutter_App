@@ -1,3 +1,7 @@
+import 'dart:convert';
+import '../utils/build_flavor.dart';
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 
 import '../providers/app_state_provider.dart';
@@ -23,7 +27,24 @@ void bindCarMap(AppStateProvider Function() read) {
     final state = read();
     final frame = carSnapshot(state);
     if (frame != null && frame.containsKey('lat')) {
-      frame['grid'] = grid.snapshot(state, call.arguments as List);
+      if (personalClientBuild) {
+        frame['grid'] = grid.snapshot(state, call.arguments as List);
+      } else {
+        frame['grid'] = const <List<num>>[];
+        final scope = state.coverageOverlayContext;
+        final prefs = state.preferences;
+        if (scope != null &&
+            state.vectorOverlayActive &&
+            prefs.mapTilesEnabled) {
+          frame['nativeCoverage'] = [
+            coverageTemplate(scope.host.toLowerCase(), scope.gridSize,
+                state.radioFilterQuery, scope.recentDays),
+            jsonEncode(
+                CoverageTilePalette.fillColorExpression(prefs.colorVisionType)),
+            prefs.coverageOverlayOpacity * 150 / 255,
+          ];
+        }
+      }
     }
     return frame;
   });
@@ -38,6 +59,8 @@ Map<String, Object>? carSnapshot(AppStateProvider state) {
   return {
     'lat': gps.latitude,
     'lon': gps.longitude,
+    'bearing':
+        state.preferences.mapAlwaysNorth ? 0.0 : (state.mapHeading ?? 0.0),
     'session': state.wardriveId ?? 'idle',
     'mode': state.carMode,
     'route': [
@@ -127,8 +150,16 @@ class _CarCoverage {
       return _rows = [];
     }
     final zoom = (viewport[0] as int).toDouble();
-    final tiles = coverageTiles(gps.latitude, gps.longitude, zoom,
-        (viewport[1] as int).toDouble(), (viewport[2] as int).toDouble());
+    final width = (viewport[1] as int).toDouble();
+    final height = (viewport[2] as int).toDouble();
+    // A diagonal-sized square covers all headings without fetching on turns.
+    final side = math.sqrt(width * width + height * height);
+    final tiles = coverageTiles(
+        gps.latitude,
+        gps.longitude,
+        zoom,
+        prefs.mapAlwaysNorth ? width : side,
+        prefs.mapAlwaysNorth ? height : side);
     final view = (
       scope,
       Object.hashAll(tiles),

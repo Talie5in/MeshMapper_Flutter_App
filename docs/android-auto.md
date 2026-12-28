@@ -84,8 +84,9 @@ The experiment does not implement route guidance or handle voice destinations.
 
 ## Community coverage
 
-On Android, both maps share a five-minute in-memory cache of regional coverage
-tiles. The phone's Layers control toggles the grid. Settings → Map controls the
+Standard builds use MapLibre on both screens with the original regional
+vector tile URL and filters. Only Android builds with `PERSONAL_CLIENT=true`
+use the app client and share a five-minute in-memory cache across screens. The phone's Layers control toggles the grid. Settings → Map controls the
 grid size and opacity. The car uses a lighter version of the phone palette.
 The grid respects the radio preset and any recent-only filter. It includes
 published community observations, not private offline recordings. Downloaded

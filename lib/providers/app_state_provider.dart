@@ -43,6 +43,7 @@ import '../services/airborne_release.dart';
 import '../services/api_queue_service.dart';
 import '../utils/debouncer.dart';
 import '../utils/mvt_cells.dart';
+import '../utils/map_heading.dart';
 import '../utils/connection_messages.dart';
 import '../utils/store_links.dart';
 import '../services/api_service.dart';
@@ -2098,6 +2099,8 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
   bool get isBluetoothOff =>
       _bluetoothAdapterState == BluetoothAdapterState.off;
   GpsStatus get gpsStatus => _gpsStatus;
+  final _mapHeading = MapHeading();
+  double? get mapHeading => _mapHeading.degrees;
   Position? get currentPosition => _currentPosition;
   ({double lat, double lon})? get lastKnownPosition => _lastKnownPosition;
 
@@ -4822,6 +4825,7 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     _gpsStatusSubscription = _gpsService.statusStream.listen((status) {
       final previousStatus = _gpsStatus;
       _gpsStatus = status;
+      if (status != GpsStatus.locked) _mapHeading.reset();
       _siriGpsStart.onGpsChanged();
 
       // Only log when status actually changes
@@ -4862,6 +4866,7 @@ class AppStateProvider extends ChangeNotifier with WidgetsBindingObserver {
     _gpsPositionSubscription =
         _gpsService.positionStream.listen((position) async {
       _currentPosition = position;
+      _mapHeading.update(position);
       // Do NOT bump mapRevision here. Position drives the camera/puck/coords
       // directly (MapWidget._onPositionNotify listener + a Selector on the
       // GPS-info overlay) — all real-time — WITHOUT rebuilding the map, which

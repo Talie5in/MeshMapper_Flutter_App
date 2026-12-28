@@ -6,6 +6,21 @@ import '../utils/mvt_cells.dart';
 import 'coverage_tile_refresh.dart';
 import 'server_config.dart';
 
+String coverageTemplate(
+    String zone, int gridSize, Map<String, String>? radio, int? recentDays) {
+  // Display every recent result. Only the Smart Pinging lookup filters types.
+  final recentSuffix = recentDays == null ? '' : '&f_days=$recentDays';
+  // The preset filter (f_freq, f_bw, f_sf; never f_cr) so the overlay
+  // paints the preset the radio is on, or was last on. Values are digits
+  // and dots, so no encoding. Absent = the region's default layer.
+  final radioFilter = radio;
+  final radioSuffix = radioFilter == null
+      ? ''
+      : '&f_freq=${radioFilter['f_freq']}&f_bw=${radioFilter['f_bw']}&f_sf=${radioFilter['f_sf']}';
+
+  return '${ServerConfig.regionUrl(zone)}/vector_tile.php?z={z}&x={x}&y={y}&gsize=$gridSize&cf=$kCoverageTileFormat$radioSuffix$recentSuffix';
+}
+
 typedef MapTile = ({int z, int x, int y});
 typedef CoverageFetch = Future<Uint8List?> Function(
     CoverageRefreshContext, MapTile);

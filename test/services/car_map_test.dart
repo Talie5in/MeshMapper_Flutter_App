@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:mesh_mapper/models/ping_data.dart';
+import 'package:mesh_mapper/models/user_preferences.dart';
+import 'package:mesh_mapper/utils/map_heading.dart';
 import 'package:mesh_mapper/models/log_entry.dart';
 import 'package:mesh_mapper/models/repeater.dart';
 import 'package:mesh_mapper/providers/app_state_provider.dart';
@@ -9,6 +11,10 @@ import 'package:mesh_mapper/services/car_map.dart';
 import 'package:mesh_mapper/services/external_commands/external_command_models.dart';
 
 class _Drive implements AppStateProvider {
+  @override
+  UserPreferences preferences = const UserPreferences();
+  @override
+  double? mapHeading;
   @override
   String? get wardriveId => wardriveStartedAt == null ? null : 'test';
   @override
@@ -88,6 +94,38 @@ class _Controls extends _Drive {
 }
 
 void main() {
+  test('phone compass controls the car bearing and defaults to north', () {
+    final drive = _Drive()..mapHeading = 137.0;
+    expect(carSnapshot(drive)!['bearing'], 0.0);
+    drive.preferences = drive.preferences.copyWith(mapAlwaysNorth: false);
+    expect(carSnapshot(drive)!['bearing'], 137.0);
+    drive.mapHeading = null;
+    expect(carSnapshot(drive)!['bearing'], 0.0);
+  });
+
+  test('GPS course holds at rest and falls back to meaningful motion', () {
+    final course = MapHeading();
+    Position fix(double lon, double speed, double direction) => Position(
+        latitude: 0,
+        longitude: lon,
+        timestamp: DateTime.utc(2026),
+        accuracy: 1,
+        altitude: 0,
+        altitudeAccuracy: 0,
+        heading: direction,
+        headingAccuracy: 0,
+        speed: speed,
+        speedAccuracy: 0);
+    course.update(fix(0, 10, 235));
+    course.update(fix(0.00001, 0, 0));
+    expect(course.degrees, 235);
+    course.update(fix(0.0001, 0.5, -1));
+    expect(course.degrees, closeTo(90, 0.01));
+    course.reset();
+    course.update(fix(0, 0, 0));
+    expect(course.degrees, isNull);
+  });
+
   test('car buttons use the phone command path and bind stop to its session',
       () async {
     final state = _Controls();

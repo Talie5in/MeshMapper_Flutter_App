@@ -4,6 +4,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mesh_mapper/services/map_coverage.dart';
 
 void main() {
+  test('native tiles preserve original regional URL and optional filters', () {
+    const base =
+        'https://sea.meshmapper.net/vector_tile.php?z={z}&x={x}&y={y}&gsize=300&cf=2';
+    expect(coverageTemplate('SEA', 300, null, null), base);
+    expect(
+        coverageTemplate('sea', 300,
+            {'f_freq': '915', 'f_bw': '62.5', 'f_sf': '8', 'f_cr': '5'}, 7),
+        '$base&f_freq=915&f_bw=62.5&f_sf=8&f_days=7');
+  });
+
   const scope = (host: 'sea', gridSize: 300, radioKey: null, recentDays: null);
   test('two views share downloads and duplicated edge cells are not stacked',
       () async {

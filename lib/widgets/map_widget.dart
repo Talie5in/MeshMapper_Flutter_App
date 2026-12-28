@@ -31,6 +31,7 @@ import '../utils/coalesced_async_runner.dart';
 import '../utils/debug_logger_io.dart';
 import '../utils/geo_validation.dart';
 import '../utils/gps_marker_colors.dart';
+import '../utils/build_flavor.dart';
 import '../utils/mvt_cells.dart';
 import '../utils/distance_formatter.dart';
 import '../utils/ping_colors.dart';
@@ -686,13 +687,6 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
   // intermediate zoom and the marker off-center.
   double? _autoFollowDesiredZoom;
 
-  // Bearing derivation state. geolocator's Position.heading is only reliable
-  // at speed — on both Android (Location.getBearing() requires hasBearing()
-  // and speed > 0) and iOS (CLLocation.course == -1 when invalid) it's
-  // effectively 0 or -1 when stationary or walking slowly. We keep our own
-  // anchor-to-current bearing as a fallback so the arrow/walk marker and
-  // heading-mode map rotation behave correctly at low speeds.
-  LatLng? _bearingAnchor; // last fix used as the bearing origin
   double? _computedHeading; // last known-good bearing in degrees 0..360
 
   // MeshMapper overlay toggle (on by default)
@@ -1663,54 +1657,6 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
     );
   }
 
-  /// Produce a reliable heading in degrees (0..360) from successive GPS fixes.
-  ///
-  /// Prefers `Position.heading` when the device is moving fast enough for the
-  /// hardware bearing to be trustworthy; otherwise derives the bearing from
-  /// the delta between the last anchor fix and the current one. Returns the
-  /// last known-good value (possibly null) when we don't have enough motion
-  /// yet. This exists because geolocator reports heading=0 (Android) or
-  /// -1 (iOS) at rest and during slow/stop-and-go movement, which would
-  /// otherwise leave the arrow/walk marker stuck pointing north.
-  double? _computeHeading(Position p) {
-    final here = LatLng(p.latitude, p.longitude);
-
-    // Fast path: trust the GPS chip when it's actually moving.
-    // geolocator reports speed in m/s. 1 m/s ≈ 3.6 km/h — slower than that,
-    // the hardware bearing is either stale or not computed.
-    final gpsHeading = p.heading;
-    if (p.speed >= 1.0 && gpsHeading >= 0 && gpsHeading <= 360) {
-      _bearingAnchor = here;
-      _computedHeading = gpsHeading;
-      return _computedHeading;
-    }
-
-    // Slow/stationary path: compute our own bearing once we have enough travel.
-    if (_bearingAnchor == null) {
-      _bearingAnchor = here;
-    } else {
-      final moved = Geolocator.distanceBetween(
-        _bearingAnchor!.latitude,
-        _bearingAnchor!.longitude,
-        here.latitude,
-        here.longitude,
-      );
-      if (moved >= 5.0) {
-        final bearing = Geolocator.bearingBetween(
-          _bearingAnchor!.latitude,
-          _bearingAnchor!.longitude,
-          here.latitude,
-          here.longitude,
-        );
-        // bearingBetween returns -180..180; normalize to 0..360.
-        _computedHeading = (bearing + 360) % 360;
-        _bearingAnchor = here;
-      }
-    }
-
-    return _computedHeading; // may be null until first meaningful motion
-  }
-
   /// Offset a lat/lon position by screen pixels (to account for UI overlays).
   /// Shifts the camera target so the GPS marker sits in the visible (unpadded)
   /// part of the map:
@@ -1838,9 +1784,7 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
     }
 
     if (appState.currentPosition != null) {
-      // Recompute derived heading (more reliable than position.heading at low
-      // speeds); _computedHeading is updated as a side effect.
-      _computeHeading(appState.currentPosition!);
+      _computedHeading = appState.mapHeading;
 
       // One-time initial zoom to GPS (even with auto-follow off, centered on GPS).
       if (!_hasInitialZoomed && _isMapReady && _canAnimateCamera) {
@@ -1936,7 +1880,6 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
       }
     } else {
       // GPS lock lost — clear bearing state so reacquisition starts fresh.
-      _bearingAnchor = null;
       _computedHeading = null;
     }
 
@@ -2046,7 +1989,6 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
         _alwaysNorth = true; // Set to north-up mode
         _rotationLocked = false; // Unlock rotation
         _lastHeading = null; // Reset heading tracking
-        _bearingAnchor = null; // Reset derived-heading anchor
         _computedHeading = null;
 
         // Navigate to the coordinates with close zoom (18 = street level view)
@@ -3842,10 +3784,12 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
   Timer? _coverageTimer;
   Object? _lastCoverageView;
 
-  // On Android use the app's regional API client for coverage, sharing
+  bool get _useAppCoverage => personalClientBuild && !kIsWeb && Platform.isAndroid;
+
+  // On personal Android builds use the app's regional API client for coverage, sharing
   // decoded cells with the car. The base map remains native MapLibre.
   void _loadAndroidCoverage() {
-    if (!mounted || kIsWeb || !Platform.isAndroid) return;
+    if (!mounted || !_useAppCoverage) return;
     final source = _activeCoverageSourceId;
     final map = _mapController;
     final camera = map?.cameraPosition;
@@ -3966,16 +3910,6 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
     final zone = appState.coverageHostCode!.toLowerCase();
     final gridSize = prefs.coverageGridSize;
     final recentDays = appState.coverageOverlayDays;
-    // Display every recent result. Only the Smart Pinging lookup filters types.
-    final recentSuffix = recentDays == null ? '' : '&f_days=$recentDays';
-    // The preset filter (f_freq, f_bw, f_sf; never f_cr) so the overlay
-    // paints the preset the radio is on, or was last on. Values are digits
-    // and dots, so no encoding. Absent = the region's default layer.
-    final radioFilter = appState.radioFilterQuery;
-    final radioSuffix = radioFilter == null
-        ? ''
-        : '&f_freq=${radioFilter['f_freq']}&f_bw=${radioFilter['f_bw']}&f_sf=${radioFilter['f_sf']}';
-
     // Replace, never stack: if an overlay is already up (double-triggered
     // add, resume racing a rebuild), tear it down first or the old
     // source+layer pair leaks untracked on the map.
@@ -4008,14 +3942,13 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
       // cf declares the tile format this build understands (blocks carrying
       // `k`); only send it while the decoder, the patch filter and the paint
       // all handle blocks.
-      final url =
-          '${ServerConfig.regionUrl(zone)}/vector_tile.php?z={z}&x={x}&y={y}&gsize=$gridSize&cf=$kCoverageTileFormat$radioSuffix$recentSuffix';
+      final url = coverageTemplate(zone, gridSize, appState.radioFilterQuery, recentDays);
       debugLog(
           '[MAP] Coverage overlay source: gsize=$gridSize preset=${appState.radioFilterKey ?? 'any'}');
       // minzoom 2: the server answers z2 and up, zoomed-out tiles as blocks
       // of 300 m cells (each carrying `k`). The fill paints from `st` alone,
       // so a block colours exactly like a cell.
-      final useAppClient = !kIsWeb && Platform.isAndroid;
+      final useAppClient = _useAppCoverage;
       if (useAppClient) {
         await _mapController!.addGeoJsonSource(sourceId, _emptyFeatureCollection());
       } else {
@@ -7425,10 +7358,8 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
       } else if (!_alwaysNorth && appState.currentPosition != null) {
         // If switching to heading mode, immediately start rotating to current heading
         _lastHeading = null; // Force initial rotation
-        // Prefer our derived heading; fall back to whatever GPS reports (may
-        // be 0 if we haven't moved yet — better than no rotation at all).
-        final initialHeading =
-            _computedHeading ?? appState.currentPosition!.heading;
+        // Stay north-up until we have a reliable course.
+        final initialHeading = _computedHeading ?? 0.0;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && !_alwaysNorth && appState.currentPosition != null) {
             _animateToRotation(initialHeading);

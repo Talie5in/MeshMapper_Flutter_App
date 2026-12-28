@@ -18,6 +18,12 @@ import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.LifecycleOwner;
 
 import org.maplibre.android.MapLibre;
+import org.maplibre.android.maps.Style;
+import org.maplibre.android.style.sources.TileSet;
+import org.maplibre.android.style.sources.VectorSource;
+import org.maplibre.android.style.layers.FillLayer;
+import org.maplibre.android.style.layers.PropertyFactory;
+import org.maplibre.android.style.expressions.Expression;
 import org.maplibre.android.camera.CameraPosition;
 import org.maplibre.android.geometry.LatLng;
 import org.maplibre.android.snapshotter.MapSnapshot;
@@ -68,6 +74,7 @@ public final class WardriveCarService extends CarAppService {
         private boolean started;
         private Map<?, ?> data;
         private MapSnapshotter renderer;
+        private List<?> nativeCoverage;
         private boolean busy;
         private String status = "Connect your radio on the phone only when parked.";
 
@@ -256,21 +263,48 @@ public final class WardriveCarService extends CarAppService {
             // Android Auto overlays the media tile on the full map surface.
             // Ignore small insets from transient zoom buttons, and follow large
             // side panels on either side without changing the map scale.
+            double bearing = (double) frame.get("bearing");
+            double latitude = (double) frame.get("lat");
             double longitude = (double) frame.get("lon");
             float dx = area.exactCenterX() - visible.exactCenterX();
             if (Math.abs(dx) > area.width() * 0.10f) {
                 double worldPixels = 512.0 * (1 << zoom);
-                longitude += dx * 360.0 / worldPixels;
+                // Convert the dashboard's horizontal offset to world pixels
+                // along the rotated camera's right vector (east, south).
+                double angle = Math.toRadians(bearing);
+                longitude += dx * Math.cos(angle) * 360.0 / worldPixels;
+                double mercator = Math.log(Math.tan(Math.PI / 4 + Math.toRadians(latitude) / 2));
+                mercator -= dx * Math.sin(angle) * 2 * Math.PI / worldPixels;
+                latitude = Math.toDegrees(Math.atan(Math.sinh(mercator)));
                 longitude = (longitude + 540.0) % 360.0 - 180.0;
             }
             CameraPosition camera = new CameraPosition.Builder()
-                    .target(new LatLng((double) frame.get("lat"), longitude))
+                    .target(new LatLng(latitude, longitude)).bearing(bearing)
                     .zoom(zoom).build();
+            List<?> coverage = (List<?>) frame.get("nativeCoverage");
+            if (!java.util.Objects.equals(nativeCoverage, coverage)) {
+                if (renderer != null) renderer.cancel();
+                renderer = null;
+                nativeCoverage = coverage;
+            }
             if (renderer == null) {
                 String style = getCarContext().isDarkMode() ? "dark" : "bright";
+                Style.Builder builder = new Style.Builder()
+                        .fromUri("https://tiles.openfreemap.org/styles/" + style);
+                if (coverage != null) {
+                    TileSet tiles = new TileSet("2.2.0", (String) coverage.get(0));
+                    tiles.setMinZoom(2);
+                    tiles.setMaxZoom(14);
+                    builder.withSource(new VectorSource("mesh-grid", tiles))
+                            .withLayer(new FillLayer("mesh-cells", "mesh-grid")
+                                    .withSourceLayer("coverage")
+                                    .withProperties(
+                                            PropertyFactory.fillColor(Expression.raw((String) coverage.get(1))),
+                                            PropertyFactory.fillOpacity(((Number) coverage.get(2)).floatValue())));
+                }
                 renderer = new MapSnapshotter(getCarContext(),
                         new MapSnapshotter.Options(area.width(), area.height())
-                                .withStyle("https://tiles.openfreemap.org/styles/" + style)
+                                .withStyleBuilder(builder)
                                 .withCameraPosition(camera).withAttribution(true));
             } else renderer.setCameraPosition(camera);
             busy = true;
@@ -345,17 +379,24 @@ public final class WardriveCarService extends CarAppService {
             Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
             ink.setTextSize(14 * scale);
             ink.setTextAlign(Paint.Align.CENTER);
-            // North-up, flat camera. Paint coverage beneath live observations,
-            // the planned route and repeaters, with a lighter fill for roads.
+            // Project every corner so coverage stays attached to roads on turns.
+            Path cell = new Path();
             for (Object entry : (List<?>) frame.get("grid")) {
                 List<?> row = (List<?>) entry;
-                double lat = (double) row.get(0), lon = (double) row.get(1);
-                PointF sw = map.pixelForLatLng(new LatLng(lat, lon));
-                PointF ne = map.pixelForLatLng(new LatLng(lat + (double) row.get(2),
-                        lon + (double) row.get(3)));
-                if (ne.x < 0 || ne.y > area.height() || sw.x > area.width() || sw.y < 0) continue;
+                double south = (double) row.get(0), west = (double) row.get(1);
+                double north = south + (double) row.get(2), east = west + (double) row.get(3);
+                PointF sw = map.pixelForLatLng(new LatLng(south, west));
+                PointF se = map.pixelForLatLng(new LatLng(south, east));
+                PointF ne = map.pixelForLatLng(new LatLng(north, east));
+                PointF nw = map.pixelForLatLng(new LatLng(north, west));
+                cell.rewind();
+                cell.moveTo(sw.x, sw.y);
+                cell.lineTo(se.x, se.y);
+                cell.lineTo(ne.x, ne.y);
+                cell.lineTo(nw.x, nw.y);
+                cell.close();
                 ink.setColor(((Number) row.get(4)).intValue());
-                canvas.drawRect(sw.x, ne.y, ne.x, sw.y, ink);
+                canvas.drawPath(cell, ink);
             }
             Path route = new Path();
             boolean first = true;
