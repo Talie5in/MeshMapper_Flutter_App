@@ -3799,7 +3799,9 @@ class _MapWidgetState extends State<MapWidget> with WidgetsBindingObserver {
     final scope = app.coverageOverlayContext;
     if (scope == null ||
         !_showMeshMapperOverlay ||
-        !app.preferences.mapTilesEnabled) return;
+        !app.preferences.mapTilesEnabled) {
+      return;
+    }
     final size = MediaQuery.sizeOf(context);
     final side = math.sqrt(size.width * size.width + size.height * size.height);
     final tiles = coverageTiles(camera.target.latitude, camera.target.longitude,
