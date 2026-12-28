@@ -9,6 +9,8 @@ import '../utils/coverage_summary.dart';
 import '../utils/mvt_cells.dart';
 import 'recent_coverage_service.dart';
 
+part 'adaptive_coverage.dart';
+
 typedef Fix = ({double lat, double lon});
 typedef Cell = (int, int);
 
@@ -202,7 +204,7 @@ RoadRoute parseRoadRoute(Map r) {
 
 DateTime _lastRequest = DateTime(0);
 Future<List<RoadRoute>> roadRoutes(Fix a, Fix b,
-    {List<Fix> via = const []}) async {
+    {List<Fix> via = const [], bool shaping = false}) async {
   final points = [a, ...via, b];
   final path = points.map((p) => '${p.lon},${p.lat}').join(';');
   final uri = Uri.https('router.project-osrm.org', '/route/v1/driving/$path', {
@@ -210,8 +212,10 @@ Future<List<RoadRoute>> roadRoutes(Fix a, Fix b,
     'overview': 'full',
     'geometries': 'geojson',
     'steps': 'true',
-    'radiuses':
-        List.filled(points.length, via.isEmpty ? '100' : '300').join(';')
+    if (shaping) 'waypoints': '0;${points.length - 1}',
+    'radiuses': shaping
+        ? '50;30;140;30;50'
+        : List.filled(points.length, via.isEmpty ? '100' : '300').join(';')
   });
   // Honour the demo service's request limit, including automatic reroutes.
   while (DateTime.now().difference(_lastRequest).inMilliseconds < 1100) {
@@ -267,10 +271,14 @@ RoadRoute? projectedRoute;
 DriveGuide? activeGuide;
 
 class DriveGuide {
-  DriveGuide(this.route, {this.reroute = false, this.fetch = roadRoutes});
+  DriveGuide(this.route,
+      {this.reroute = false, this.fetch = roadRoutes, this.adaptive});
   final Future<List<RoadRoute>> Function(Fix, Fix) fetch;
   final RoadRoute route;
   final bool reroute;
+  final AdaptiveCoverage? adaptive;
+  double elapsedSeconds = 0;
+  double turnDistance = 0;
   int segment = 0;
   double progress = 0;
   DateTime? offSince, lastAttempt;
@@ -323,6 +331,8 @@ class DriveGuide {
             ((progress - at) / math.max(1, step.at - at)).clamp(0.0, 1.0);
         final seconds =
             route.seconds - elapsed - fraction * (step.elapsed - elapsed);
+        elapsedSeconds = route.seconds - seconds;
+        turnDistance = step.at - progress;
         return {
           'cue': arrived ? 'Arrived' : step.cue,
           'distance': math.max(0.0, step.at - progress),
@@ -339,7 +349,9 @@ class DriveGuide {
   }
 
   Future<void> checkReroute(Fix fix, DateTime now) async {
+    final query = adaptive?.lastQuery;
     if (!reroute ||
+        (query != null && now.difference(query).inSeconds < 60) ||
         requesting ||
         offSince == null ||
         now.difference(offSince!).inSeconds < 10 ||

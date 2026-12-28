@@ -14,11 +14,12 @@ class RoutePlanner extends StatefulWidget {
 
 class _RoutePlannerState extends State<RoutePlanner> {
   String origin = '', destination = '', summary = '';
-  bool busy = false, reroute = false;
+  bool busy = false, reroute = false, liveCoverage = false;
+  static AdaptiveCoverage? adaptive;
+  static RoutePlan? plan;
   static String mode = 'Coverage';
   double budget = 10;
   bool get loop => mode == 'Explore';
-  RoutePlan? plan;
 
   static bool via = false, fromGps = false;
 
@@ -43,6 +44,7 @@ class _RoutePlannerState extends State<RoutePlanner> {
 
   void reset() {
     activeGuide = null;
+    adaptive = null;
     plan = null;
     projectedRoute = null;
     summary = '';
@@ -69,7 +71,7 @@ class _RoutePlannerState extends State<RoutePlanner> {
           : await roadRoutes(a.$1, b.$1);
       if (!mounted) return;
       final host = state.coverageHostCode;
-      final result = mode != 'Fastest'
+      var result = mode != 'Fastest'
           ? await chooseRoute(
                   routes,
                   host == null || state.offlineMode
@@ -81,6 +83,28 @@ class _RoutePlannerState extends State<RoutePlanner> {
                       'Coverage timed out. Using first route.'))
           : RoutePlan(routes.first, routes.first, 'Direct route');
       if (!mounted) return;
+      if (mode == 'Coverage' && host != null && !state.offlineMode) {
+        final scan = AdaptiveCoverage(result.direct, result.chosen);
+        final key = state.radioFilterKey;
+        final next = await scan.scan(
+            road: result.chosen,
+            progress: 0,
+            elapsed: 0,
+            speed: 0,
+            now: DateTime.now(),
+            scope: (host, key),
+            fetch: (x, y) => state.routeTile(host, x, y),
+            current: () =>
+                mounted &&
+                !state.offlineMode &&
+                state.coverageHostCode == host &&
+                state.radioFilterKey == key,
+            preview: true);
+        if (!mounted) return;
+        adaptive = scan;
+        result = RoutePlan(result.direct, next ?? result.chosen,
+            next == null ? '${result.reason}\n${scan.status}' : scan.status);
+      }
       via = loop || result.chosen != result.direct;
       fromGps = origin.isEmpty;
       plan = result;
@@ -167,18 +191,29 @@ class _RoutePlannerState extends State<RoutePlanner> {
                   'Prefer unchecked cells within 10% or 5 km extra, whichever is less. At most 10 extra minutes and 1.5 km from the direct route.'),
           ],
           const Text(
-              'Preview uses Android place search and sends route coordinates, including loop waypoints, to the public OSRM demo. Coverage checks use MeshMapper’s current region. Online even in offline recording mode.'),
+              'Preview uses Android place search and sends route coordinates, including potential detours and loop waypoints, to the public OSRM demo. Coverage checks use MeshMapper’s current region. Online even in offline recording mode.'),
           FilledButton(
               onPressed:
                   busy || (!loop && destination.isEmpty) ? null : calculate,
               child: Text(busy ? 'Checking routes…' : 'Preview on head unit')),
-          if (summary.isNotEmpty) Text(summary),
+          if (summary.isNotEmpty)
+            Text(summary)
+          else if (plan != null && route != null)
+            Text(plan!.reason),
           if (route != null) ...[
             if (!loop && plan != null && plan!.direct != plan!.chosen)
               Text('Direct · ${stats(plan!.direct)}'),
             Text('Preview · ${stats(route)}',
                 style: Theme.of(context).textTheme.titleMedium),
             if (activeGuide == null) ...[
+              if (mode == 'Coverage' && adaptive != null)
+                SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: liveCoverage,
+                    onChanged: (v) => setState(() => liveCoverage = v),
+                    title: const Text('Adapt coverage while driving'),
+                    subtitle: const Text(
+                        'Look ahead 1, 2 or 3 km based on speed. Send nearby route points and destination to OSRM for possible detours, at most once a minute. Disabled offline.')),
               if (!loop)
                 SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -190,8 +225,12 @@ class _RoutePlannerState extends State<RoutePlanner> {
               FilledButton.icon(
                   icon: const Icon(Icons.navigation),
                   label: const Text('Start head unit guidance'),
-                  onPressed: () => setState(() => activeGuide =
-                      DriveGuide(route, reroute: !loop && reroute))),
+                  onPressed: () => setState(() => activeGuide = DriveGuide(
+                      route,
+                      reroute: !loop && reroute,
+                      adaptive: mode == 'Coverage' && liveCoverage
+                          ? adaptive
+                          : null))),
             ] else
               FilledButton(
                   onPressed: () => setState(reset),

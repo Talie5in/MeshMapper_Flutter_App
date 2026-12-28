@@ -43,6 +43,23 @@ estimate and may be inaccurate near zone boundaries. Missing or coarse tiles,
 ties, more than 24 tiles, routes over 100 km and offline recording fall back
 to the direct route. The public server may return only one route.
 
+Coverage also checks the first kilometre of trips from 850 m to 100 km,
+even if OSRM provides no alternative. It looks for nearby clusters of
+300 m cells without observations and tries one road route via a candidate
+cell, preserving an initial stretch and a rejoin point. A blank cell can be
+inaccessible. The planner keeps the current route if the estimated number
+of unchecked cells before rejoining does not improve.
+
+After preview, **Adapt coverage while driving** opts into sending route
+coordinates, candidate points and the destination to OSRM during guidance.
+It scans up to 500 m either side every 250 m of progress or speed band change.
+Lookahead is 1 km through 50 km/h, 2 km through 80 km/h and 3 km above that.
+The final 100 m is reserved for rejoining. Local tile caching lasts five
+minutes. Adaptive requests are limited to one per minute, with extra time
+and distance charged against the original trip limits. Offline recording,
+GPS loss and approaching turns suppress live changes. Off-route recovery
+returns to ordinary direct guidance.
+
 Fastest uses OSRM’s first route. Coverage ranks alternatives as described above.
 Explore tries three nearby loops with a 5–30 km distance budget. It sends
 intermediate points to OSRM, rejects loops outside the budget and estimates

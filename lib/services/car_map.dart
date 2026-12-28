@@ -71,6 +71,60 @@ Map<String, Object>? carSnapshot(AppStateProvider state) {
     projectedRoute = null;
   } else if (guide != null && !state.offlineMode) {
     guide.checkReroute(fix, now);
+    final scan = guide.adaptive;
+    if (scan != null &&
+        !scan.busy &&
+        guide.offSince == null &&
+        !guide.requesting) {
+      final speed = gps.speed.isFinite ? math.max(0.0, gps.speed) : 0.0;
+      final host = state.coverageHostCode;
+      final key = state.radioFilterKey;
+      final origin = guide.progress;
+      Iterable<Fix> observations() sync* {
+        if (start == null) return;
+        for (final p in state.txPings) {
+          if (!p.timestamp.isBefore(start)) {
+            yield (lat: p.latitude, lon: p.longitude);
+          }
+        }
+        for (final p in state.rxPings) {
+          if (!p.timestamp.isBefore(start)) {
+            yield (lat: p.latitude, lon: p.longitude);
+          }
+        }
+      }
+
+      bool current() =>
+          activeGuide == guide &&
+          !state.offlineMode &&
+          state.isConnected &&
+          state.hasGpsLock &&
+          state.coverageHostCode == host &&
+          state.radioFilterKey == key &&
+          guide.offSince == null &&
+          !guide.requesting &&
+          (guide.progress - origin).abs() < 80 &&
+          guide.turnDistance > math.max(170, speed * 14);
+      if (host != null && current()) {
+        scan
+            .scan(
+                road: guide.route,
+                progress: origin,
+                elapsed: guide.elapsedSeconds,
+                speed: speed,
+                now: now,
+                scope: (host, key),
+                current: current,
+                observations: observations(),
+                fetch: (x, y) => state.routeTile(host, x, y))
+            .then((next) {
+          if (next == null || !current()) return;
+          projectedRoute = next;
+          activeGuide =
+              DriveGuide(next, reroute: guide.reroute, adaptive: scan);
+        });
+      }
+    }
   }
   final heading = state.mapHeading;
   final bearing = state.preferences.mapAlwaysNorth ? 0.0 : (heading ?? 0.0);
