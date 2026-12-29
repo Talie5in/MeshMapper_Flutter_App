@@ -41,7 +41,7 @@ final class CarMapDisplay {
     private final Rect safe = new Rect();
 
     void open(Context context, Surface surface, Rect area, float scale, Style.Builder style,
-        boolean nativeTiles, Overlay painter, Runnable failed) {
+        boolean satellite, Overlay painter, Runnable failed) {
         DisplayManager manager = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
         display = manager.createVirtualDisplay("MeshMapper map", area.width(), area.height(),
             Math.round(160 * scale), surface,
@@ -72,7 +72,8 @@ final class CarMapDisplay {
                 if (!ready) return;
                 painter.draw(canvas, map.getProjection(), frame);
                 text.setTextSize(10 * scale);
-                String label = "© OpenStreetMap contributors · OpenFreeMap · MapLibre";
+                String label = satellite ? "Imagery © Esri · © OpenStreetMap · OpenFreeMap"
+                    : "© OpenStreetMap contributors · OpenFreeMap · MapLibre";
                 if (text.measureText(label) > safe.width() - 16 * scale)
                     text.setTextSize(text.getTextSize() * (safe.width() - 16 * scale) / text.measureText(label));
                 float x = safe.left + 6 * scale, y = safe.bottom - 5 * scale;
@@ -90,12 +91,6 @@ final class CarMapDisplay {
         view.onStart();
         view.onResume();
         started = true;
-        if (!nativeTiles) {
-            grid = new GeoJsonSource("observations", empty());
-            style.withSource(grid).withLayer(new FillLayer("coverage", "observations")
-                    .withProperties(fillColor(Expression.toColor(Expression.get("color"))),
-                        fillOpacity(Expression.get("opacity"))));
-        }
         line = new GeoJsonSource("trip", empty());
         style.withSource(line);
         for (boolean casing : new boolean[] {true, false}) {
@@ -119,6 +114,7 @@ final class CarMapDisplay {
                 if (closed)
                     return;
                 android.util.Log.d("WardriveCar", "Continuous map ready");
+                grid = loaded.getSourceAs("observations");
                 ready = true;
                 if (target != null)
                     m.setCameraPosition(target);
@@ -148,35 +144,46 @@ final class CarMapDisplay {
         b.append('[').append(x).append(',').append(y).append(']');
     }
 
+    static void addGrid(Style.Builder style, List<?> cells, String anchor) {
+        GeoJsonSource source = new GeoJsonSource("observations", gridJson(cells));
+        style.withSource(source).withLayerBelow(new FillLayer("coverage", "observations")
+                .withProperties(fillColor(Expression.toColor(Expression.get("color"))),
+                    fillOpacity(Expression.get("opacity"))), anchor);
+    }
+
+    private static String gridJson(List<?> rows) {
+        StringBuilder b = new StringBuilder("{\"type\":\"FeatureCollection\",\"features\":[");
+        boolean first = true;
+        for (Object item : rows) {
+            List<?> r = (List<?>) item;
+            double s = (double) r.get(0), w = (double) r.get(1);
+            double n = s + (double) r.get(2), e = w + (double) r.get(3);
+            int color = ((Number) r.get(4)).intValue();
+            if (!first)
+                b.append(',');
+            first = false;
+            b.append("{\"type\":\"Feature\",\"properties\":{\"color\":\"#")
+                .append(Integer.toHexString(color | 0xff000000).substring(2))
+                .append("\",\"opacity\":")
+                .append(Color.alpha(color) / 255f)
+                .append("},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[");
+            point(b, w, s);
+            point(b.append(','), e, s);
+            point(b.append(','), e, n);
+            point(b.append(','), w, n);
+            point(b.append(','), w, s);
+            b.append("]]}}");
+        }
+        return b.append("]}").toString();
+    }
+
     private void updateLayers() {
         if (frame == null)
             return;
         List<?> next = (List<?>) frame.get("grid");
         if (grid != null && !Objects.equals(rows, next)) {
             rows = next;
-            StringBuilder b = new StringBuilder("{\"type\":\"FeatureCollection\",\"features\":[");
-            boolean first = true;
-            for (Object item : rows) {
-                List<?> r = (List<?>) item;
-                double s = (double) r.get(0), w = (double) r.get(1);
-                double n = s + (double) r.get(2), e = w + (double) r.get(3);
-                int color = ((Number) r.get(4)).intValue();
-                if (!first)
-                    b.append(',');
-                first = false;
-                b.append("{\"type\":\"Feature\",\"properties\":{\"color\":\"#")
-                    .append(Integer.toHexString(color | 0xff000000).substring(2))
-                    .append("\",\"opacity\":")
-                    .append(Color.alpha(color) / 255f)
-                    .append("},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[");
-                point(b, w, s);
-                point(b.append(','), e, s);
-                point(b.append(','), e, n);
-                point(b.append(','), w, n);
-                point(b.append(','), w, s);
-                b.append("]]}}");
-            }
-            grid.setGeoJson(b.append("]}").toString());
+            grid.setGeoJson(gridJson(rows));
         }
         next = (List<?>) frame.get("route");
         if (!Objects.equals(path, next)) {

@@ -8,7 +8,8 @@ import '../services/server_config.dart';
 import '../utils/constants.dart';
 import 'settings/about_settings_page.dart';
 import '../utils/build_flavor.dart';
-import 'route_planner.dart';
+import '../services/car_preferences.dart';
+import 'settings/android_auto_settings_page.dart';
 import 'settings/account_settings_page.dart';
 import 'settings/api_endpoints_settings_page.dart';
 import 'settings/close_app_tile.dart';
@@ -66,11 +67,16 @@ class SettingsScreen extends StatelessWidget {
             if (aaClientBuild &&
                 !kIsWeb &&
                 defaultTargetPlatform == TargetPlatform.android)
-              _FolderTile(
-                icon: Icons.route_outlined,
-                title: 'Plan a wardrive',
-                subtitle: 'Direct or nearby routes with unchecked cells',
-                builder: (_) => const RoutePlanner(),
+              ValueListenableBuilder<bool>(
+                valueListenable: carConnected,
+                builder: (_, connected, child) =>
+                    connected ? child! : const SizedBox.shrink(),
+                child: _FolderTile(
+                  icon: Icons.directions_car_outlined,
+                  title: 'Android Auto',
+                  subtitle: 'Wardrive planner, map and speed display',
+                  builder: (_) => const AndroidAutoSettingsPage(),
+                ),
               ),
             _FolderTile(
               icon: Icons.tune,

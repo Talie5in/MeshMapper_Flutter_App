@@ -11,6 +11,7 @@ import 'map_coverage.dart';
 import 'server_config.dart';
 import 'live_speed_limits.dart';
 import 'gps_service.dart';
+import 'car_preferences.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/coverage_tile_palette.dart';
 import '../utils/ping_colors.dart';
@@ -22,14 +23,13 @@ void unbindCarMap() => _channel.setMethodCallHandler(null);
 
 // Pull only while the projected screen is visible. Never send radio IDs,
 // credentials or history selections to the car.
-bool canPlanFromCar(AppStateProvider state, DateTime now) {
+bool canPlanFromCar(AppStateProvider state, DateTime now) =>
+    activeGuide == null && stationaryCarFix(state, now);
+
+bool stationaryCarFix(AppStateProvider state, DateTime now) {
+  if (carMoving || !state.isConnected || !state.hasGpsLock) return false;
   final fix = state.carPosition;
-  if (activeGuide != null ||
-      !state.isConnected ||
-      !state.hasGpsLock ||
-      fix == null) {
-    return false;
-  }
+  if (fix == null) return false;
   final age = now.difference(fix.timestamp);
   final speed = GpsService.speedOrNull(fix);
   // A measured 0.02 m/s with ±0.12 m/s accuracy is normal GPS drift.
@@ -47,6 +47,10 @@ void bindCarMap(AppStateProvider Function() read,
   final grid = _CarCoverage();
   final limits = LiveSpeedLimits();
   _channel.setMethodCallHandler((call) async {
+    if (call.method == 'motion') {
+      carMoving = call.arguments == true;
+      return null;
+    }
     if (call.method == 'planWardrive') {
       return canPlanFromCar(read(), DateTime.now()) &&
           openPlanner?.call() == true;
@@ -67,6 +71,9 @@ void bindCarMap(AppStateProvider Function() read,
           openPlanner != null && canPlanFromCar(state, DateTime.now());
       frame['plannerOpen'] = plannerOpen?.call() ?? false;
       final settings = await SharedPreferences.getInstance();
+      final opacity = carOpacity(settings);
+      frame['mapStyle'] =
+          carMapStyle(carStylePreference(settings), state.preferences.mapStyle);
       frame['speedSide'] = settings.getString(speedSideKey) ?? 'auto';
       frame['speedUnit'] = settings.getString(speedUnitKey) ?? 'system';
       if (settings.getBool(liveSpeedKey) != true || state.offlineMode) {
@@ -80,7 +87,7 @@ void bindCarMap(AppStateProvider Function() read,
         if (limit != null) frame['limitKmh'] = limit;
       }
       if (personalClientBuild) {
-        frame['grid'] = grid.snapshot(state, call.arguments as List);
+        frame['grid'] = grid.snapshot(state, call.arguments as List, opacity);
       } else {
         frame['grid'] = const <List<num>>[];
         final scope = state.coverageOverlayContext;
@@ -93,7 +100,7 @@ void bindCarMap(AppStateProvider Function() read,
                 state.radioFilterQuery, scope.recentDays),
             jsonEncode(
                 CoverageTilePalette.fillColorExpression(prefs.colorVisionType)),
-            prefs.coverageOverlayOpacity * 150 / 255,
+            opacity,
           ];
         }
       }
@@ -288,7 +295,8 @@ class _CarCoverage {
   DateTime _expires = DateTime(0);
   List<List<num>> _rows = [];
 
-  List<List<num>> snapshot(AppStateProvider state, List viewport) {
+  List<List<num>> snapshot(
+      AppStateProvider state, List viewport, double opacity) {
     final scope = state.coverageOverlayContext;
     final gps = state.carPosition;
     final prefs = state.preferences;
@@ -300,7 +308,7 @@ class _CarCoverage {
       _layer = null;
       return _rows = [];
     }
-    final zoom = (viewport[0] as int).toDouble();
+    final zoom = (viewport[0] as num).toDouble();
     final width = (viewport[1] as int).toDouble();
     final height = (viewport[2] as int).toDouble();
     // A diagonal-sized square covers all headings without fetching on turns.
@@ -314,12 +322,8 @@ class _CarCoverage {
         prefs.mapAlwaysNorth ? height : side);
     // Rows are georeferenced. Reproject them until the replacement
     // viewport is complete, but never mix regions, filters or palettes.
-    final layer = (
-      ServerConfig.revision.value,
-      scope,
-      prefs.colorVisionType,
-      prefs.coverageOverlayOpacity
-    );
+    final layer =
+        (ServerConfig.revision.value, scope, prefs.colorVisionType, opacity);
     final view = (layer, Object.hashAll(tiles), state.coveragePatchVersion);
     if (view == _view && DateTime.now().isBefore(_expires)) return _rows;
     if (_layer != layer) _rows = [];
@@ -336,7 +340,7 @@ class _CarCoverage {
           merged[patch.id] = patch;
         }
       }
-      final alpha = (prefs.coverageOverlayOpacity * 150).round();
+      final alpha = (opacity * 255).round();
       final colors = [
         for (var i = 1; i <= 6; i++)
           int.parse(

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show EventChannel;
 import 'package:flutter_blue_plus/flutter_blue_plus.dart' as fbp;
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
@@ -19,6 +20,7 @@ import 'services/bluetooth/mobile_bluetooth.dart';
 import 'services/bluetooth/web_bluetooth.dart';
 import 'services/background_service.dart';
 import 'services/car_map.dart';
+import 'services/car_preferences.dart';
 import 'screens/route_planner.dart';
 import 'services/app_intents/app_intent_bridge_service.dart';
 import 'services/debug_file_logger.dart';
@@ -351,20 +353,32 @@ class _ThemedApp extends StatefulWidget {
 
 class _ThemedAppState extends State<_ThemedApp> {
   final _navigator = GlobalKey<NavigatorState>();
+  StreamSubscription<dynamic>? _projection;
 
   @override
   void initState() {
     super.initState();
     if (aaClientBuild && !kIsWeb && Platform.isAndroid) {
+      _projection = const EventChannel('meshmapper/projection')
+          .receiveBroadcastStream()
+          .listen((value) {
+        carConnected.value = value == true;
+        if (!carConnected.value) carMoving = false;
+      }, onError: (Object _) => carConnected.value = false);
       bindCarMap(() => context.read<AppStateProvider>(),
-          openPlanner: () => RoutePlanner.showOnPhone(_navigator.currentState),
+          openPlanner: () => RoutePlanner.showOnPhone(_navigator.currentState,
+              state: context.read<AppStateProvider>()),
           plannerOpen: () => RoutePlanner.isOpen);
     }
   }
 
   @override
   void dispose() {
-    if (aaClientBuild && !kIsWeb && Platform.isAndroid) unbindCarMap();
+    _projection?.cancel();
+    if (_projection != null) {
+      carConnected.value = false;
+      unbindCarMap();
+    }
     super.dispose();
   }
 

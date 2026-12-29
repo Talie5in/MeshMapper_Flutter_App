@@ -87,7 +87,9 @@ public final class WardriveCarService extends CarAppService {
         private final SpeedBadge speedBadge = new SpeedBadge();
         private Surface surface;
         private float scale;
-        private int zoom = 14, zoomBias;
+        private double zoom = 15;
+        private final CarZoom carZoom = new CarZoom();
+        private List<?> snapshotGrid;
         private CarMapDisplay live;
         private boolean fallback, guiding;
         private String lastWarning;
@@ -134,7 +136,11 @@ public final class WardriveCarService extends CarAppService {
             if (!started) return;
             Float movement = value.getRawSpeedMetersPerSecond().getValue();
             if (movement == null) movement = value.getDisplaySpeedMetersPerSecond().getValue();
-            carMoving = movement != null && movement != 0f;
+            boolean moving = movement != null && movement != 0f;
+            if (moving != carMoving) {
+                carMoving = moving;
+                if (reader != null) reader.call("motion", moving, ignored -> {});
+            }
             refreshSearch();
             Integer u = value.getSpeedDisplayUnit().getValue();
             if (u != null && (u == CarUnit.MILES_PER_HOUR || u == CarUnit.KILOMETERS_PER_HOUR))
@@ -203,6 +209,7 @@ public final class WardriveCarService extends CarAppService {
                 }
                 carInfo = null;
             }
+            if (carMoving && reader != null) reader.call("motion", false, ignored -> {});
             started = false;
             phonePrompt = searchVisible = fullMap = plannerPending = false;
             request++;
@@ -271,7 +278,7 @@ public final class WardriveCarService extends CarAppService {
             if (data != null && !java.util.Objects.equals(next.get("guidance"), data.get("guidance")))
                 invalidate();
             double speed = ((Number) next.get("speed")).doubleValue();
-            zoom = Math.max(7, Math.min(17, automaticZoom(speed) + zoomBias));
+            zoom = carZoom.update(speed, (Map<?, ?>) next.get("guidance"));
             Map<Object, Object> display = new LinkedHashMap<>(next);
             boolean miles = SpeedUnits.miles(
                 (String) next.get("speedUnit"), carMiles, java.util.Locale.getDefault());
@@ -288,10 +295,14 @@ public final class WardriveCarService extends CarAppService {
                 phonePrompt = false;
                 invalidate();
             }
+            boolean styleChanged = data != null &&
+                !java.util.Objects.equals(data.get("mapStyle"), next.get("mapStyle"));
             data = next;
             lastFrameMs = android.os.SystemClock.elapsedRealtime();
             refreshSearch();
-            if (newDrive)
+            if (styleChanged)
+                resetMap();
+            else if (newDrive)
                 refreshCamera();
             else if (changed || (live == null && renderer == null))
                 render();
@@ -307,24 +318,11 @@ public final class WardriveCarService extends CarAppService {
             return new CarIcon.Builder(IconCompat.createWithBitmap(bitmap)).build();
         }
 
-        private int autoLevel = 14;
-        private int automaticZoom(double speed) {
-            if (speed > 23)
-                autoLevel = 12;
-            else if (speed < 7)
-                autoLevel = 14;
-            else if (speed > 10 && speed < 20 || autoLevel == 14 && speed > 10
-                || autoLevel == 12 && speed < 20)
-                autoLevel = 13;
-            return autoLevel;
-        }
-
         private Action zoomButton(int drawable, int delta) {
             return new Action.Builder()
                 .setIcon(actionIcon(drawable))
                 .setOnClickListener(() -> {
-                    zoom = Math.max(7, Math.min(17, zoom + delta));
-                    zoomBias = zoom - autoLevel;
+                    zoom = carZoom.adjust(zoom, delta);
                     refreshCamera();
                 })
                 .build();
@@ -554,20 +552,30 @@ public final class WardriveCarService extends CarAppService {
                 render();
         }
 
+        private String selectedStyle() {
+            return DrivingStyle.resolve((String) data.get("mapStyle"), getCarContext().isDarkMode());
+        }
+
         private Style.Builder style(List<?> coverage) {
-            String style = getCarContext().isDarkMode() ? "dark" : "bright";
-            Style.Builder builder =
-                new Style.Builder().fromUri("https://tiles.openfreemap.org/styles/" + style);
+            String style = selectedStyle();
+            Style.Builder builder = new Style.Builder();
+            if (DrivingStyle.usePhoneStyle(style))
+                builder.fromUri("https://tiles.openfreemap.org/styles/" + style);
+            else
+                builder.fromJson(DrivingStyle.json(style));
+            String anchor = DrivingStyle.firstRoad(style);
             if (coverage != null) {
                 TileSet tiles = new TileSet("2.2.0", (String) coverage.get(0));
                 tiles.setMinZoom(2);
                 tiles.setMaxZoom(14);
                 builder.withSource(new VectorSource("mesh-grid", tiles))
-                    .withLayer(new FillLayer("mesh-cells", "mesh-grid")
+                    .withLayerBelow(new FillLayer("mesh-cells", "mesh-grid")
                             .withSourceLayer("coverage")
                             .withProperties(
                                 PropertyFactory.fillColor(Expression.raw((String) coverage.get(1))),
-                                PropertyFactory.fillOpacity(((Number) coverage.get(2)).floatValue())));
+                                PropertyFactory.fillOpacity(((Number) coverage.get(2)).floatValue())), anchor);
+            } else {
+                CarMapDisplay.addGrid(builder, (List<?>) data.get("grid"), anchor);
             }
             return builder;
         }
@@ -585,7 +593,7 @@ public final class WardriveCarService extends CarAppService {
                 live = created;
                 try {
                     created.open(getCarContext(), surface, area, scale, style(coverage),
-                        coverage != null,
+                        "satellite".equals(selectedStyle()),
                         (canvas, projection, current)
                             -> drawMarkers(canvas, projection::toScreenLocation, current, true),
                         () -> {
@@ -632,7 +640,7 @@ public final class WardriveCarService extends CarAppService {
             // Snapshot cameras move the world centre opposite to the marker.
             float dx = -panelOffset();
             if (dx != 0) {
-                double worldPixels = 512.0 * (1 << zoom);
+                double worldPixels = 512.0 * Math.pow(2, zoom);
                 // Convert the dashboard's horizontal offset to world pixels
                 // along the rotated camera's right vector (east, south).
                 double angle = Math.toRadians(bearing);
@@ -648,7 +656,10 @@ public final class WardriveCarService extends CarAppService {
                                         .zoom(zoom)
                                         .build();
             List<?> coverage = (List<?>) frame.get("nativeCoverage");
-            if (!java.util.Objects.equals(nativeCoverage, coverage)) {
+            List<?> cells = (List<?>) frame.get("grid");
+            if (!java.util.Objects.equals(nativeCoverage, coverage)
+                    || !java.util.Objects.equals(snapshotGrid, cells)) {
+                snapshotGrid = cells;
                 if (renderer != null)
                     renderer.cancel();
                 renderer = null;
@@ -786,25 +797,6 @@ public final class WardriveCarService extends CarAppService {
             ink.setTextSize(14 * scale);
             ink.setTextAlign(Paint.Align.CENTER);
             if (!continuous) {
-                // Project every corner so coverage stays attached to roads on turns.
-                Path cell = new Path();
-                for (Object entry : (List<?>) frame.get("grid")) {
-                    List<?> row = (List<?>) entry;
-                    double south = (double) row.get(0), west = (double) row.get(1);
-                    double north = south + (double) row.get(2), east = west + (double) row.get(3);
-                    PointF sw = map.pixelForLatLng(new LatLng(south, west));
-                    PointF se = map.pixelForLatLng(new LatLng(south, east));
-                    PointF ne = map.pixelForLatLng(new LatLng(north, east));
-                    PointF nw = map.pixelForLatLng(new LatLng(north, west));
-                    cell.rewind();
-                    cell.moveTo(sw.x, sw.y);
-                    cell.lineTo(se.x, se.y);
-                    cell.lineTo(ne.x, ne.y);
-                    cell.lineTo(nw.x, nw.y);
-                    cell.close();
-                    ink.setColor(((Number) row.get(4)).intValue());
-                    canvas.drawPath(cell, ink);
-                }
                 Path route = new Path();
                 boolean first = true;
                 for (Object item : (List<?>) frame.get("route")) {

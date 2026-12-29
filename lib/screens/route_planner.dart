@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../providers/app_state_provider.dart';
+import '../services/car_map.dart';
+import '../services/car_preferences.dart';
 import '../services/wardrive_route.dart';
 
 class RoutePlanner extends StatefulWidget {
@@ -12,14 +16,35 @@ class RoutePlanner extends StatefulWidget {
   static ModalRoute<dynamic>? _route;
   static bool get isOpen => _route?.isCurrent == true;
 
-  static bool showOnPhone(NavigatorState? navigator) {
+  static bool showOnPhone(NavigatorState? navigator,
+      {AppStateProvider? state}) {
+    if (state != null &&
+        (!carConnected.value || !canPlanFromCar(state, DateTime.now()))) {
+      return false;
+    }
     if (navigator == null || !navigator.mounted) return false;
     if (isOpen) return true;
     // Avoid stacking planners or closing another dialog over a draft.
     if (_route?.isActive == true) return false;
     final page = MaterialPageRoute<void>(builder: (_) => const RoutePlanner());
     _route = page;
-    navigator.push(page);
+    final closed = navigator.push(page);
+    if (state != null) {
+      // Remove only this route, including when another dialog is over it.
+      void check() {
+        if (page.isActive &&
+            (!carConnected.value || !stationaryCarFix(state, DateTime.now()))) {
+          navigator.removeRoute(page);
+        }
+      }
+
+      final timer = Timer.periodic(const Duration(seconds: 1), (_) => check());
+      carConnected.addListener(check);
+      closed.whenComplete(() {
+        timer.cancel();
+        carConnected.removeListener(check);
+      });
+    }
     return true;
   }
 

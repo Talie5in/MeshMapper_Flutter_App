@@ -13,6 +13,7 @@ import 'package:mesh_mapper/models/log_entry.dart';
 import 'package:mesh_mapper/models/repeater.dart';
 import 'package:mesh_mapper/providers/app_state_provider.dart';
 import 'package:mesh_mapper/services/car_map.dart';
+import 'package:mesh_mapper/services/car_preferences.dart';
 import 'package:mesh_mapper/services/wardrive_route.dart';
 import 'package:mesh_mapper/services/external_commands/external_command_models.dart';
 
@@ -103,6 +104,9 @@ class _Controls extends _Drive {
 
 class _GridDrive extends _Drive {
   @override
+  Map<String, String>? get radioFilterQuery => null;
+
+  @override
   bool vectorOverlayActive = true;
   @override
   get coverageOverlayContext =>
@@ -170,6 +174,36 @@ void main() {
     expect(opened, 2);
   });
 
+  test('car snapshots follow the phone style with independent opacity',
+      () async {
+    final messenger =
+        TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+    SharedPreferences.setMockInitialValues(
+        {carStyleKey: 'phone', carOpacityKey: .45});
+    final drive = _GridDrive();
+    drive.preferences = drive.preferences
+        .copyWith(mapStyle: 'light', coverageOverlayOpacity: .95);
+    bindCarMap(() => drive);
+    addTearDown(unbindCarMap);
+    Future<Map> snapshot() async {
+      const codec = StandardMethodCodec();
+      late Map frame;
+      await messenger.handlePlatformMessage(
+          'meshmapper/car',
+          codec
+              .encodeMethodCall(const MethodCall('snapshot', [14.5, 800, 400])),
+          (reply) => frame = codec.decodeEnvelope(reply!) as Map);
+      return frame;
+    }
+
+    final frame = await snapshot();
+    expect(frame['mapStyle'], 'bright');
+    if (!personalClientBuild) expect(frame['nativeCoverage'][2], .45);
+    drive.preferences = drive.preferences.copyWith(mapStyle: 'satellite');
+    expect((await snapshot())['mapStyle'], 'satellite');
+    expect(drive.preferences.coverageOverlayOpacity, .95);
+  });
+
   if (personalClientBuild) {
     test(
         'coverage remains visible during a tile change and clears when disabled',
@@ -195,6 +229,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       final loaded = await grid(10);
       expect(loaded, isNotEmpty);
+      expect((loaded.first[4] as int) >> 24, (.30 * 255).round());
       expect(await grid(11), loaded);
       drive.vectorOverlayActive = false;
       expect(await grid(11), isEmpty);

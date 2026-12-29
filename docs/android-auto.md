@@ -29,6 +29,14 @@ radio before connecting AA. Backend access depends on server approval for each i
    A blue arrow shows travel direction. It points up until GPS establishes a course. Online map tiles come from
    OpenFreeMap. The car view requires the phone engine and a GPS lock.
 
+## Phone menu
+
+Settings → Android Auto appears only during projection. It follows the AndroidX
+CarConnection signal even when the car shows another app. The phone planner
+requires a radio connection and a fresh stationary GPS speed. Vehicle motion,
+a stale fix or disconnection closes the planner. While guiding, the same
+menu offers End guidance.
+
 ## Parked planner shortcut
 
 With the full map open, tap the magnifying glass to open Plan a wardrive on
@@ -41,7 +49,7 @@ Back to map dismisses the car prompt without discarding the phone draft.
 
 ## Routes
 
-In Settings → Plan a wardrive, enter addresses or coordinates while parked.
+In Settings → Android Auto → Plan a wardrive, enter addresses or coordinates while parked.
 Leave From blank for GPS. Preview sends places to Android geocoding and
 endpoints to the public OSRM demo, even when recording offline. Direct
 directions opens Google Maps without using OSRM. Do not use sensitive locations
@@ -146,6 +154,16 @@ host surface. Watch logcat for `WardriveCar: Continuous map ready`. If the
 display cannot start or the style times out, the snapshot renderer remains
 available. Rotate with Heading uses a tilted forward view. Always North keeps
 the map flat. Speed controls zoom and the zoom buttons adjust its offset.
+Slow, urban and highway zoom levels are 15, 14.5 and 13.5. Approaching a
+manoeuvre brings the camera closer for roughly 12 seconds of travel
+(120–350 m). The manual offset persists across those changes.
+
+Settings → Android Auto → Map style defaults to Automatic, switching between
+driving day and night styles with the host. Both use OpenFreeMap roads above
+coverage and omit buildings. Choose a fixed driving style, Satellite (Esri
+World Imagery with roads), or Match phone to follow the phone’s style button.
+Match phone uses the original Liberty, Light or Dark basemap and adds roads
+over the phone’s satellite imagery source. Satellite requires online access.
 The POI layout retains a one-row panel. The debug dashboard uses NavigationTemplate.
 These experiments do not establish eligibility for distribution.
 
@@ -164,7 +182,7 @@ Voice destinations are unsupported. For UnknownAuto updates, transfer the APK to
 Standard builds use MapLibre on both screens with the original regional
 vector tile URL and filters. Only Android builds with `PERSONAL_CLIENT=true`
 use the app client and share a five-minute in-memory cache across screens. The phone's Layers control toggles the grid. Settings → Map controls the
-grid size and opacity. The car uses a lighter version of the phone palette.
+grid size and phone opacity. Car opacity is independent and defaults to 30%.
 The grid respects the radio preset and any recent-only filter. It includes
 published community observations, not private offline recordings. Downloaded
 tiles only disables the live overlay. Missing cells alone do not prove that
@@ -172,7 +190,7 @@ a road has never been driven.
 
 ## Silent speed display
 
-Settings → General → Android Auto controls speed units and live speed limits.
+Settings → Android Auto controls speed units, speed badge placement and live speed limits.
 System follows the car's reported speed display unit when available, then
 the phone locale and measurement preferences. Set km/h or mph manually to
 override both. Current speed comes from GPS. A dash indicates unavailable
