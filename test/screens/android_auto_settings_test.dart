@@ -48,8 +48,9 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(carOpacity(prefs), .30);
     expect(carStylePreference(prefs), 'auto');
-    expect(carMapStyle('phone', 'light'), 'bright');
-    for (final name in ['dark', 'liberty', 'satellite']) {
+    expect(carMapStyle('phone', 'light'), 'day');
+    expect(carMapStyle('phone', 'dark'), 'night');
+    for (final name in ['liberty', 'satellite']) {
       expect(carMapStyle('phone', name), name);
       expect(carMapStyle('night', name), 'night');
     }

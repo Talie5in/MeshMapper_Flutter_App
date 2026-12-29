@@ -23,8 +23,8 @@ String carStylePreference(SharedPreferences prefs) {
 String carMapStyle(String choice, String phone) {
   if (choice != 'phone') return choice;
   return switch (phone) {
-    'dark' => 'dark',
-    'light' => 'bright',
+    'dark' => 'night',
+    'light' => 'day',
     'satellite' => 'satellite',
     _ => 'liberty',
   };

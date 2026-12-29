@@ -559,7 +559,7 @@ public final class WardriveCarService extends CarAppService {
         private Style.Builder style(List<?> coverage) {
             String style = selectedStyle();
             Style.Builder builder = new Style.Builder();
-            if (DrivingStyle.usePhoneStyle(style))
+            if ("liberty".equals(style))
                 builder.fromUri("https://tiles.openfreemap.org/styles/" + style);
             else
                 builder.fromJson(DrivingStyle.json(style));

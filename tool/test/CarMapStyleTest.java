@@ -9,6 +9,7 @@ public final class CarMapStyleTest {
         assert DrivingStyle.resolve("auto", true).equals("night");
         assert DrivingStyle.resolve("auto", false).equals("day");
         assert DrivingStyle.resolve("day", true).equals("day");
+        assert DrivingStyle.resolve("night", false).equals("night");
         for (String style : new String[]{"night", "day", "satellite"}) {
             String json = DrivingStyle.json(style);
             assert json.contains(DrivingStyle.firstRoad(style));

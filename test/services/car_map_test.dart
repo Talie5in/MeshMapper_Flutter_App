@@ -197,7 +197,9 @@ void main() {
     }
 
     final frame = await snapshot();
-    expect(frame['mapStyle'], 'bright');
+    expect(frame['mapStyle'], 'day');
+    drive.preferences = drive.preferences.copyWith(mapStyle: 'dark');
+    expect((await snapshot())['mapStyle'], 'night');
     if (!personalClientBuild) expect(frame['nativeCoverage'][2], .45);
     drive.preferences = drive.preferences.copyWith(mapStyle: 'satellite');
     expect((await snapshot())['mapStyle'], 'satellite');

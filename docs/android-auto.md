@@ -162,8 +162,9 @@ Settings → Android Auto → Map style defaults to Automatic, switching between
 driving day and night styles with the host. Both use OpenFreeMap roads above
 coverage and omit buildings. Choose a fixed driving style, Satellite (Esri
 World Imagery with roads), or Match phone to follow the phone’s style button.
-Match phone uses the original Liberty, Light or Dark basemap and adds roads
-over the phone’s satellite imagery source. Satellite requires online access.
+Match phone uses Driving – Day for Light and Driving – Night for Dark.
+Liberty keeps its original basemap. Satellite keeps the road overlay and
+requires online access.
 The POI layout retains a one-row panel. The debug dashboard uses NavigationTemplate.
 These experiments do not establish eligibility for distribution.
 

@@ -7,17 +7,7 @@ final class DrivingStyle {
     }
 
     static String firstRoad(String style) {
-        // Match-phone uses OpenFreeMap's original styles.
-        return switch (style) {
-            case "liberty" -> "tunnel_motorway_link_casing";
-            case "bright" -> "tunnel-service-track-casing";
-            case "dark" -> "road_area_pier";
-            default -> "service";
-        };
-    }
-
-    static boolean usePhoneStyle(String style) {
-        return "liberty".equals(style) || "bright".equals(style) || "dark".equals(style);
+        return "liberty".equals(style) ? "tunnel_motorway_link_casing" : "service";
     }
 
     private static final String SATELLITE = """
