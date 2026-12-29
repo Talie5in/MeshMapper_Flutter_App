@@ -20,7 +20,6 @@ import androidx.car.app.navigation.model.MapController;
 import androidx.car.app.navigation.model.MapWithContentTemplate;
 import androidx.car.app.navigation.model.NavigationTemplate;
 import androidx.car.app.navigation.model.RoutingInfo;
-import androidx.car.app.navigation.model.Step;
 import androidx.car.app.navigation.model.TravelEstimate;
 import androidx.car.app.navigation.model.Trip;
 import androidx.car.app.validation.HostValidator;
@@ -88,6 +87,7 @@ public final class WardriveCarService extends CarAppService {
         private Surface surface;
         private float scale;
         private double zoom = 15;
+        private final CarStep carStep = new CarStep();
         private final CarZoom carZoom = new CarZoom();
         private List<?> snapshotGrid;
         private CarMapDisplay live;
@@ -376,7 +376,7 @@ public final class WardriveCarService extends CarAppService {
                 trip.addDestination(new Destination.Builder().setName("Destination").build(),
                     estimate((double) guidance.get("remaining"),
                         ((Number) guidance.get("seconds")).longValue()));
-                trip.addStep(new Step.Builder((String) guidance.get("cue")).build(),
+                trip.addStep(carStep.build(guidance),
                     estimate((double) guidance.get("distance"),
                         ((Number) guidance.get("stepSeconds")).longValue()));
             }
@@ -443,7 +443,7 @@ public final class WardriveCarService extends CarAppService {
                         template.setDestinationTravelEstimate(
                             estimate((double) guide.get("remaining"), seconds));
                         template.setNavigationInfo(new RoutingInfo.Builder()
-                                .setCurrentStep(new Step.Builder(cue).build(),
+                                .setCurrentStep(carStep.build(guide),
                                     distance((double) guide.get("distance")))
                                 .build());
                     }

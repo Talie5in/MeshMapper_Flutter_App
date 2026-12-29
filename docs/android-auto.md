@@ -178,6 +178,36 @@ and tap the dashboard icon. The host controls which media and notification cards
 appear. Open Waze again to make it the most recently used navigation app.
 Voice destinations are unsupported. For UnknownAuto updates, transfer the APK to Downloads and install through UnknownAuto instead of using the script’s install flag.
 
+## Instrument cluster and head-up display
+
+During active dashboard guidance, the app sends the same AndroidX
+[Step](https://developer.android.com/reference/androidx/car/app/navigation/model/Step)
+to the navigation template and the vehicle through
+[NavigationManager.updateTrip](https://developer.android.com/training/cars/apps/navigation).
+The step carries the cue, road name when available, manoeuvre type and
+roundabout exit number when supplied. The app provides a matching icon for
+turns, roundabouts and arrival. Android Auto and the vehicle decide
+which fields to show. The app does not access the vehicle bus.
+
+OSRM sometimes returns a default driving side. For roundabouts the app
+estimates circulation from the initial curve, falling back to the step’s
+driving side when the curve is inconclusive. A missing direction or exit
+number can limit the detail shown. Off-route updates switch to loading and
+discard the previous turn. Arrival or ending guidance ends the trip.
+
+1. Install the debug navigation dashboard build and start the phone’s head
+   unit server. Launch `./tool/meshmapper-dhu.sh --cluster` to open the
+   [DHU instrument cluster](https://developer.android.com/training/cars/testing/dhu#instrument-cluster).
+2. While parked, preview a route and start guidance. Compare the next road,
+   direction and distance on the cluster with the route. Test both turn
+   directions and a numbered roundabout. Keep online scans off with mock GPS.
+3. Check that the cluster clears stale turns off route and stops guidance at
+   the destination or on cancellation. Vehicle-specific rendering and Play
+   eligibility require separate checks. The navigation switch is debug-only.
+
+After an Android Auto build, run `bash tool/test/cluster/run.sh` to exercise
+the AndroidX manoeuvre builders using the cached Car App library.
+
 ## Community coverage
 
 Standard builds use MapLibre on both screens with the original regional

@@ -21,6 +21,10 @@ if [[ ${1:-} == --install ]]; then
   "$adb" install -r --user 0 "$apk"
   shift
 fi
+if [[ ${1:-} == --cluster ]]; then
+  shift
+  set -- -c "$root/tool/dhu-cluster.ini" "$@"
+fi
 "$adb" forward tcp:5277 tcp:5277
 llvm="$sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/lib"
-LD_LIBRARY_PATH="$llvm:${LD_LIBRARY_PATH:-}" exec "$dhu" --adb=127.0.0.1:5277 "$@"
+LD_LIBRARY_PATH="$(dirname "$dhu"):$llvm:${LD_LIBRARY_PATH:-}" exec "$dhu" --adb=127.0.0.1:5277 "$@"

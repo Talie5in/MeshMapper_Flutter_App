@@ -145,7 +145,52 @@ Future<RoutePlan> chooseRoute(
               : '${score(best) - score(direct)} more unchecked cells than direct (estimated).');
 }
 
-typedef RoadStep = ({double at, double elapsed, String cue});
+class RoadStep {
+  final double at, elapsed;
+  final String cue;
+  // StandardMessageCodec values, independent of the human-readable cue.
+  final Map<String, Object> maneuver;
+  const RoadStep(this.at, this.elapsed, this.cue, this.maneuver);
+}
+
+// OSRM can report a default driving_side even on the opposite carriageway.
+// Read the initial bend of the circulating road, excluding the outgoing road
+// that OSRM appends to a compact "roundabout turn" instruction.
+bool? _clockwiseArc(Map step) {
+  final coords = step['geometry']?['coordinates'];
+  if (coords is! List || coords.length < 3) return null;
+  double? previous;
+  double bend = 0;
+  for (var i = 1; i < math.min(coords.length, 5); i++) {
+    final a = coords[i - 1], b = coords[i];
+    final east = (b[0] - a[0]) * math.cos(a[1] * math.pi / 180);
+    final north = b[1] - a[1];
+    if (east == 0 && north == 0) continue;
+    final heading = math.atan2(east, north);
+    if (previous != null) {
+      final delta = heading - previous;
+      bend += math.atan2(math.sin(delta), math.cos(delta));
+      if (bend.abs() >= math.pi / 24) return bend > 0;
+    }
+    previous = heading;
+  }
+  return null;
+}
+
+Map<String, Object> _maneuver(Map step, bool? clockwise) {
+  final m = step['maneuver'] as Map;
+  final road = (step['name'] as String?)?.trim() ?? '';
+  final exit = m['exit'];
+  return {
+    'type': m['type'] as String? ?? 'unknown',
+    if (m['modifier'] is String) 'modifier': m['modifier'] as String,
+    if (road.isNotEmpty) 'road': road,
+    if (exit is int && exit > 0) 'exit': exit,
+    if (clockwise != null) 'clockwise': clockwise,
+    if (step['driving_side'] != null)
+      'drivingSide': step['driving_side'] as String,
+  };
+}
 
 String _instruction(Map step) {
   final m = step['maneuver'] as Map;
@@ -186,11 +231,36 @@ RoadRoute parseRoadRoute(Map r) {
   }
   double distance = 0, elapsed = 0;
   final steps = <RoadStep>[];
+  Map<String, Object> arrival = const {'type': 'arrive'};
   for (final leg in r['legs']) {
-    for (final step in leg['steps']) {
+    bool? circle;
+    final raw = leg['steps'] as List;
+    for (var i = 0; i < raw.length; i++) {
+      final step = raw[i] as Map;
       final type = step['maneuver']['type'];
-      if (type != 'depart' && type != 'arrive') {
-        steps.add((at: distance, elapsed: elapsed, cue: _instruction(step)));
+      final entering =
+          type == 'roundabout' || type == 'rotary' || type == 'roundabout turn';
+      final exiting = type == 'exit roundabout' || type == 'exit rotary';
+      // Routes may begin partway around a roundabout.
+      if (entering ||
+          (type == 'depart' &&
+              i + 1 < raw.length &&
+              const {'exit roundabout', 'exit rotary'}
+                  .contains(raw[i + 1]['maneuver']['type']))) {
+        circle = _clockwiseArc(step) ??
+            switch (step['driving_side']) {
+              'left' => true,
+              'right' => false,
+              _ => null,
+            };
+      } else if (!exiting) {
+        circle = null;
+      }
+      if (type == 'arrive') {
+        arrival = _maneuver(step, null);
+      } else if (type != 'depart') {
+        steps.add(RoadStep(
+            distance, elapsed, _instruction(step), _maneuver(step, circle)));
       }
       distance += step['distance'] as num;
       elapsed += step['duration'] as num;
@@ -198,7 +268,7 @@ RoadRoute parseRoadRoute(Map r) {
   }
   final metres = (r['distance'] as num).toDouble();
   final seconds = (r['duration'] as num).toDouble();
-  steps.add((at: metres, elapsed: seconds, cue: 'Arrive at destination'));
+  steps.add(RoadStep(metres, seconds, 'Arrive at destination', arrival));
   return RoadRoute(metres, seconds, points, steps);
 }
 
@@ -335,6 +405,7 @@ class DriveGuide {
         turnDistance = step.at - progress;
         return {
           'cue': arrived ? 'Arrived' : step.cue,
+          'maneuver': step.maneuver,
           'distance': math.max(0.0, step.at - progress),
           'remaining': remaining,
           'stepSeconds':
